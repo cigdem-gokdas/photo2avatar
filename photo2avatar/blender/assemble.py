@@ -71,7 +71,7 @@ def shell_weights(P, w):
 NO_HEAT = ("Hand", "Eye", "Orbicularis", "Jaw", "HeadTop_End", "Toe_End", "Breast", "Buttock")
 
 
-def heat_weights(shell, rig):
+def heat_weights(shell, rig, sides=("Left", "Right")):
     """Blender's automatic (bone heat) weights for the whole statue, as {bone: per-vertex array}; vertices
     the heat solve leaves empty copy their nearest weighted neighbour."""
     keep = {}
@@ -115,11 +115,11 @@ def heat_weights(shell, rig):
     print("HEAT", len(W), "bones,", int(empty.sum()), "vertices filled from neighbours")
     W = {k: w / np.maximum(total, 1e-6) for k, w in W.items()}
     co = np.array([v.co[:] for v in shell.data.vertices])
-    return limit_arms(W, co, rig)
+    return limit_arms(W, co, rig, sides)
 
 
 ARM_BONES = ("Arm", "ForeArm", "Hand")
-ARM_RADIUS = 0.26    # limb radius / bone length (upper arm ~7.5 cm on 28 cm; the hand reaches to the fingertips)
+ARM_RADIUS = 0.32    # limb radius / bone length, generous for sleeves (upper arm ~9 cm on 28 cm)
 
 
 def _segment_distance(P, a, b):
@@ -128,7 +128,7 @@ def _segment_distance(P, a, b):
     return np.linalg.norm(P - (a + t[:, None] * ab), axis=1)
 
 
-def limit_arms(W, co, rig):
+def limit_arms(W, co, rig, sides=("Left", "Right")):
     """Keep arm weights inside each arm bone's own capsule. Heat spreads through every connection, so where a
     hand rests on a skirt or a hip, the skirt took hand weights and was dragged along when the arms turned to
     the A-pose. Radius per bone from its length (the weights themselves are what went wrong, so they cannot
@@ -136,7 +136,7 @@ def limit_arms(W, co, rig):
     Hips."""
     n = len(co)
     moved = np.zeros(n)
-    for side in ("Left", "Right"):
+    for side in sides:                       # only arms placed on the photo's joints
         for part in ARM_BONES:
             name = side + part
             if name not in W:
@@ -192,17 +192,31 @@ def _edge_lengths(o):
     return np.linalg.norm(co[ev[:, 0]] - co[ev[:, 1]], axis=1)
 
 
-def fill_holes(bm, sides=0):
-    """Close boundary loops; the patches take the UVs of their rim, not (0, 0)."""
+def fill_holes(bm, rim):
+    """Close the boundary loops a cut left (edges between `rim` vertices; the shell's own openings, such as
+    the one the template head covers, stay open). Patches face the way their neighbours do and take the UV
+    of one rim loop, not (0, 0)."""
     import bmesh
 
-    edges = [e for e in bm.edges if e.is_boundary]
-    new = bmesh.ops.holes_fill(bm, edges=edges, sides=sides)["faces"]
-    if new:
-        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    rim = {v for v in rim if v.is_valid}
+    edges = [e for e in bm.edges if e.is_boundary and e.verts[0] in rim and e.verts[1] in rim]
+    if not edges:
+        return []
+    new = bmesh.ops.holes_fill(bm, edges=edges, sides=0)["faces"]
+    fresh = set(new)
+    for f in new:
+        for e in f.edges:
+            old = next((g for g in e.link_faces if g not in fresh), None)
+            if old is None:
+                continue
+            a, b_ = e.verts
+            def forward(face, a=a, b_=b_):
+                return any(lp.vert is a and lp.link_loop_next.vert is b_ for lp in face.loops)
+            if forward(f) == forward(old):   # neighbours wind a shared edge in opposite directions
+                f.normal_flip()
+            break
     uv = bm.loops.layers.uv.active
     if uv is not None:                       # one rim UV per patch: rim loops lie on different UV islands
-        fresh = set(new)
         for f in new:
             rim = [lp for loop in f.loops for lp in loop.vert.link_loops if lp.face not in fresh]
             if rim:
@@ -226,10 +240,10 @@ def _hand_capsule(rig, side):
 HAND_CUT_START = 0.01    # m past the wrist: the statue's arm end overlaps the template hand's wrist stub
 
 
-def _near_hands(rig, P, scale):
+def _near_hands(rig, P, scale, sides):
     """Per point: inside some hand's capsule grown by `scale`."""
     out = np.zeros(len(P), bool)
-    for side in ("Left", "Right"):
+    for side in sides:
         a, d, L, r, _ = _hand_capsule(rig, side)
         q = P - a
         t = q @ d
@@ -238,7 +252,7 @@ def _near_hands(rig, P, scale):
     return out
 
 
-def cut_hands(shell, rig):
+def cut_hands(shell, rig, sides):
     """Remove the statue's hands (image-to-3D hands are mittens, often fused with a hip or skirt): the
     template's hands, with fingers, take their place after the re-pose. Loose bits left near a hand go too.
     (The post stage already kept the photo's hands out of the texture.)"""
@@ -247,8 +261,10 @@ def cut_hands(shell, rig):
     bm = bmesh.new()
     bm.from_mesh(shell.data)
     P = np.array([v.co[:] for v in bm.verts])
-    gone = _near_hands(rig, P, 1.15)
-    bmesh.ops.delete(bm, geom=[v for v, g in zip(bm.verts, gone, strict=True) if g], context="VERTS")
+    gone = _near_hands(rig, P, 1.15, sides)
+    doomed = [v for v, g in zip(bm.verts, gone, strict=True) if g]
+    rim = {e.other_vert(v) for v in doomed for e in v.link_edges} - set(doomed)
+    bmesh.ops.delete(bm, geom=doomed, context="VERTS")
     bm.verts.ensure_lookup_table()
     loose = []                                   # islands that lie wholly near a hand
     seen = set()
@@ -265,23 +281,24 @@ def cut_hands(shell, rig):
                 if y.index not in seen:
                     seen.add(y.index)
                     stack.append(y)
-        if len(comp) < 2000 and _near_hands(rig, np.array([c.co[:] for c in comp]), 3.0).all():
+        if len(comp) < 2000 and _near_hands(rig, np.array([c.co[:] for c in comp]), 3.0, sides).all():
             loose += comp
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    fill_holes(bm, sides=400)
+    fill_holes(bm, rim - set(loose))
     bm.to_mesh(shell.data)
     bm.free()
     shell.data.update()
     print("HANDS cut", int(gone.sum()), "statue vertices,", len(loose), "loose")
 
 
-def template_hands(body, rig):
+def template_hands(body, rig, sides):
     """A copy of the template's hands (before the face fit moves the body), with their weights and the
     template's UVs, and each hand bone's rest matrix and forearm length, to place them later."""
     names = {g.index: g.name for g in body.vertex_groups}
     hand_w = np.zeros(len(body.data.vertices))
     for v in body.data.vertices:
-        hand_w[v.index] = sum(g.weight for g in v.groups if names[g.group].startswith(("LeftHand", "RightHand")))
+        hand_w[v.index] = sum(g.weight for g in v.groups
+                              if names[g.group].startswith(tuple(sd + "Hand" for sd in sides)))
     o = body.copy()
     o.data = body.data.copy()
     o.name = o.data.name = "hands"
@@ -303,7 +320,7 @@ def template_hands(body, rig):
     o.data.materials.clear()
     ref = {s: (rig.data.bones[s + "Hand"].matrix_local.copy(),
                (rig.data.bones[s + "ForeArm"].tail_local - rig.data.bones[s + "ForeArm"].head_local).length)
-           for s in ("Left", "Right")}
+           for s in sides}
     return o, ref
 
 
@@ -312,6 +329,8 @@ def place_hands(o, rig, ref, tex_path):
     from mathutils import Matrix
 
     for side, sx in (("Left", 1), ("Right", -1)):
+        if side not in ref:
+            continue
         M0, fa0 = ref[side]
         h, fa = rig.data.bones[side + "Hand"], rig.data.bones[side + "ForeArm"]
         k = (fa.tail_local - fa.head_local).length / max(fa0, 1e-6)
@@ -349,10 +368,11 @@ def cut_torn(o, before):
     bm.from_mesh(o.data)
     bm.edges.ensure_lookup_table()
     faces = {f for i in torn for f in bm.edges[int(i)].link_faces}
+    rim = {v for f in faces for v in f.verts}
     bmesh.ops.delete(bm, geom=list(faces), context="FACES")
     loose = [v for v in bm.verts if not v.link_faces]
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    fill_holes(bm)
+    fill_holes(bm, rim)
     bm.to_mesh(o.data)
     bm.free()
     o.data.update()
@@ -404,7 +424,9 @@ def main():
         pb.custom_shape = None
     objs = {o.name: o for o in bpy.data.objects if o.type == "MESH"}
 
-    hands = template_hands(objs["body"], rig) if p.get("full") and p.get("hands") else None
+    # full bodies: hands are replaced only on the sides whose arm was placed on the photo's joints
+    sides = [sd for sd in ("Left", "Right") if sd + "Hand" in (p.get("apose") or {})]
+    hands = template_hands(objs["body"], rig, sides) if p.get("full") and p.get("hands") and sides else None
     for role, o in objs.items():
         set_shape(o, f[f"{role}/verts"], f[f"{role}/keys"])
 
@@ -481,12 +503,13 @@ def main():
     gl = co.reshape(-1, 3) @ TO_BLENDER                      # Blender -> glTF (inverse of an orthogonal map)
     full = bool(p.get("full"))
     if full:
-        cut_hands(shell, rig)
+        if sides:
+            cut_hands(shell, rig, sides)
         n = len(shell.data.vertices)
         co = np.empty(n * 3)
         shell.data.vertices.foreach_get("co", co)
         gl = co.reshape(-1, 3) @ TO_BLENDER
-        rule = heat_weights(shell, rig)
+        rule = heat_weights(shell, rig, sides)
     else:
         rule = shell_weights(gl, p["weights"])
     # next to the template head the shell copies its weights, so both surfaces move together

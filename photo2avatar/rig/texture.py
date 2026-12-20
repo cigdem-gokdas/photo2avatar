@@ -134,6 +134,8 @@ def iris_rgb(image: np.ndarray, landmarks_px: np.ndarray) -> np.ndarray | None:
             continue
         x0, y0 = np.floor(centre - r - 1).astype(int).clip(0)
         x1, y1 = np.minimum(np.ceil(centre + r + 2).astype(int), [W, H])
+        if x1 - x0 < 2 or y1 - y0 < 2:          # iris at or past the image border
+            continue
         ys, xs = np.mgrid[y0:y1, x0:x1]
         mask = Image.new("L", (x1 - x0, y1 - y0), 0)
         ImageDraw.Draw(mask).polygon([tuple(p) for p in landmarks_px[opening, :2] - [x0, y0]], fill=1)

@@ -127,7 +127,10 @@ def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: P
     rgb, bare_forearm = hand_skin(rgba, parts, pose)
     target = arm_albedo if bare_forearm and arm_albedo is not None else to_albedo(rgb[None])[0]
     lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)  # noqa: E731
-    base = np.asarray(Image.open(base_png).convert("RGB").resize((size, size), Image.LANCZOS), np.float64) / 255
+    if Path(base_png).exists():
+        base = np.asarray(Image.open(base_png).convert("RGB").resize((size, size), Image.LANCZOS), np.float64) / 255
+    else:                                        # an MPFB data layout without that skin: a flat colour
+        base = np.full((size, size, 3), 0.7)
     bl = lin(base)
     ref = np.median(bl[bl.sum(-1) > 0.15], 0)
     out = (bl * (lin(target) / np.maximum(ref, 1e-4))).clip(0, 1)
