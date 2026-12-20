@@ -162,6 +162,19 @@ def check_torch() -> Check:
     return Check("PyTorch", OK, f"{torch.__version__}, CUDA {torch.version.cuda}")
 
 
+def check_triposg() -> Check:
+    missing = [m for m in ("torch", "diffusers", "diso", "trimesh") if importlib.util.find_spec(m) is None]
+    if missing:
+        return Check("TripoSG", WARN, f"packages missing: {', '.join(missing)}",
+                     "Install the backend: `uv sync --extra triposg` in a clone (needs the CUDA toolkit to "
+                     "compile diso).")
+    from .backends import triposg
+
+    cached = (triposg.weights_dir() / ".complete").exists() and (triposg.code_dir() / ".complete").exists()
+    return Check("TripoSG", OK, "installed, " + ("weights cached" if cached else "weights download on first run "
+                                                 "(~7.5 GB)"))
+
+
 def check_onnx_gpu() -> Check:
     if importlib.util.find_spec("onnxruntime") is None:
         return Check("ONNX Runtime", FAIL, "not installed", "Reinstall photo2avatar.")
@@ -314,7 +327,8 @@ def run_checks(runner: Runner = run) -> list[Check]:
     gpu, vram = check_gpu(runner)
     blender, bver = check_blender(runner)
     return [
-        check_python(), gpu, check_backends(vram), check_cuda_toolkit(runner), check_torch(), check_onnx_gpu(),
+        check_python(), gpu, check_backends(vram), check_cuda_toolkit(runner), check_torch(), check_triposg(),
+        check_onnx_gpu(),
         check_gles(),
         blender, check_mpfb(bver), check_node(runner), check_ffmpeg(runner), check_disk(), check_ram(),
     ]

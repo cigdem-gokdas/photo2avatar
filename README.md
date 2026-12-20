@@ -2,7 +2,8 @@
 
 **One photo in, a rigged, talking 3D avatar out.**
 
-> Status: early development. `photo2avatar doctor` and `photo2avatar prep` work today.
+> Status: early development. `doctor`, `prep` and the first half of `build` (photo -> raw mesh with
+> TripoSG) work today; clean-up, face rig and skeleton are next.
 
 Open image-to-3D models (TripoSG, Hunyuan3D, TRELLIS) produce a good-looking *statue*: no skeleton,
 no facial expressions, no way to speak. photo2avatar turns that statue into an avatar you can use:
@@ -12,9 +13,23 @@ no facial expressions, no way to speak. photo2avatar turns that statue into an a
 - a GLB that loads straight into [TalkingHead](https://github.com/met4citizen/TalkingHead) and speaks with lip sync
 
 ```bash
-photo2avatar build selfie.jpg      # -> out/selfie/avatar.glb   (coming soon)
+photo2avatar build selfie.jpg      # today: out/selfie/triposg/raw.glb + views.png; soon: out/selfie/avatar.glb
 photo2avatar view out/selfie       # before/after viewer, "talk" button   (coming soon)
 ```
+
+## Backends and licenses
+
+photo2avatar itself is MIT. Each backend's model weights and inference code are **downloaded on first use,
+not shipped here**, and keep their own licenses. Check them before you use the output:
+
+| Backend | Output | VRAM (approx.) | Weights | Inference code |
+|---|---|---|---|---|
+| **TripoSG** (default) | shape | 8 GB | MIT | partly under the Tencent Hunyuan / FlashVDM Community Licenses: **not licensed in the EU, the UK or South Korea**; downloaded separately on first run |
+| Hunyuan3D-2.1 | shape + PBR texture | 10 GB shape, 21 GB texture | Tencent Hunyuan Community: **not licensed in the EU, the UK or South Korea** | same |
+| TRELLIS | shape + texture | 16 GB | MIT | MIT |
+
+Other models used during preparation: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter
+(Apache-2.0), MakeHuman / MPFB assets (CC0).
 
 ## Photo preparation
 
@@ -30,28 +45,35 @@ It warns when the head is turned, the face is small or partly hidden.
 
 *Synthetic MakeHuman character, not a real person. See [examples](examples/).*
 
-## Check your machine
+## Raw mesh with TripoSG
 
 ```bash
-uv tool install git+https://github.com/cigdem-gokdas/photo2avatar
-photo2avatar doctor
+photo2avatar build selfie.jpg      # prep -> TripoSG -> out/selfie/triposg/raw.glb + views.png
+```
+
+![TripoSG turnaround](examples/triposg/ayla.jpg)
+
+On an 8 GB card a build takes about 1.5 minutes and peaks at 4.4 GB of VRAM: the transformer leaves the GPU
+before surface extraction, and below 12 GB the hierarchical extractor replaces the faster flash one (which
+peaks above 8 GB). Weights are converted to fp16 once after download (3.8 GB on disk).
+
+## Install
+
+Linux with an NVIDIA GPU, the CUDA toolkit (`nvcc`, to compile `diso`) and [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
+uv sync --extra triposg            # torch, diffusers, diso ... ; TripoSG code + weights come on first run
+uv run photo2avatar doctor
 ```
 
 `doctor` checks the GPU and which backends fit in its VRAM, the CUDA toolkit, PyTorch, Blender 4.2+,
 ONNX Runtime on CUDA, the MPFB extension with its CC0 asset packs, Node.js, ffmpeg, free disk space and RAM, and says how to fix
 anything that is missing.
 
-## Backends
-
-| Backend | Output | VRAM (approx.) | License |
-|---|---|---|---|
-| **TripoSG** (default) | shape | 8 GB | MIT |
-| TRELLIS | shape + texture | 16 GB | MIT |
-| Hunyuan3D-2.1 | shape + PBR texture | 10 GB shape, 21 GB texture | Tencent Hunyuan Community: **not licensed in the EU, UK or South Korea** |
-
 ## License
 
-MIT. See [LICENSE](LICENSE). Model weights are downloaded separately and keep their own licenses
-(BiRefNet: MIT; MediaPipe models: Apache-2.0).
+MIT. See [LICENSE](LICENSE). Third-party models and code keep their own licenses: see
+[Backends and licenses](#backends-and-licenses).
 
 Türkçe: [README.tr.md](README.tr.md)

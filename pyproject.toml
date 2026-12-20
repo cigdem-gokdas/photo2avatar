@@ -29,6 +29,23 @@ classifiers = [
     "Topic :: Multimedia :: Graphics :: 3D Modeling",
 ]
 
+[project.optional-dependencies]
+# TripoSG's own code is not on PyPI: photo2avatar downloads it on first run (see backends/triposg.py)
+triposg = [
+    "torch==2.9.1",
+    "diffusers>=0.32,<0.34",
+    "transformers>=4.48,<4.53",
+    "huggingface_hub>=0.27",
+    "accelerate>=1.2",
+    "einops",
+    "trimesh>=4.5",
+    "omegaconf",
+    "scikit-image",
+    "jaxtyping",
+    "typeguard",
+    "diso>=0.1.4",
+]
+
 [project.urls]
 Homepage = "https://github.com/cigdem-gokdas/photo2avatar"
 Issues = "https://github.com/cigdem-gokdas/photo2avatar/issues"
@@ -38,6 +55,22 @@ photo2avatar = "photo2avatar.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.uv]
+# uv's own Python ships the headers C/CUDA extensions need (no python3-dev package required)
+python-preference = "only-managed"
+
+# diso compiles a CUDA extension: build it against exactly the torch it will run with
+[tool.uv.extra-build-dependencies]
+diso = ["torch==2.9.1", "setuptools", "wheel", "ninja"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["photo2avatar"]

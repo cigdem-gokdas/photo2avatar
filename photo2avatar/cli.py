@@ -41,7 +41,43 @@ def cmd_prep(args: argparse.Namespace) -> int:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    return _not_yet("build")
+    import importlib.util
+
+    from .backends import BACKENDS
+    from .prep import PrepError, prepare
+
+    if args.backend != "triposg" or args.where != "local":
+        return _not_yet(f"build --backend {args.backend} --where {args.where}")
+    if importlib.util.find_spec("torch") is None:
+        print("photo2avatar build: the TripoSG backend needs extra packages: "
+              "pip install 'photo2avatar[triposg]'", file=sys.stderr)
+        return 1
+    out = Path(args.out) if args.out else default_out(args.image)
+    print(f"[1/3] preparing {args.image}")
+    try:
+        r = prepare(args.image, out / "prep")
+    except (PrepError, FileNotFoundError) as e:
+        print(f"photo2avatar build: {e}", file=sys.stderr)
+        return 1
+    for w in r.warnings:
+        print(f"  warning: {w}", file=sys.stderr)
+    from .backends import triposg
+
+    print(f"[2/3] generating the shape with TripoSG (seed {args.seed})\n  note: {BACKENDS['triposg'].license_note}")
+    g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps,
+                         decoder=args.decoder)
+    triposg.unload()
+    print(f"  {g.faces:,} faces in {g.seconds:.0f} s ({g.decoder} decoder, peak VRAM {g.peak_vram_gb:.1f} GB)")
+    print("[3/3] rendering preview")
+    from .blender import BlenderError, render_views
+
+    try:
+        render_views(g.mesh, out / "triposg" / "views.png")
+    except BlenderError as e:
+        print(f"  preview skipped: {e}", file=sys.stderr)
+    print(f"raw mesh: {g.mesh}\npreview:  {out / 'triposg' / 'views.png'}\n"
+          "(clean-up, face rig and skeleton come in the next releases)")
+    return 0
 
 
 def cmd_view(args: argparse.Namespace) -> int:
@@ -72,6 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help=f"3D generation backend (default: {DEFAULT_BACKEND})")
     b.add_argument("--where", choices=["local", "hf", "colab"], default="local",
                    help="where the backend runs (default: local)")
+    b.add_argument("--seed", type=int, default=42)
+    b.add_argument("--steps", type=int, default=50, help="diffusion steps (default: 50)")
+    b.add_argument("--decoder", choices=["auto", "flash", "hierarchical"], default="auto",
+                   help="surface extraction: flash is faster but needs ~9 GB VRAM (default: auto)")
     b.set_defaults(func=cmd_build)
 
     pr = sub.add_parser("prep", help="photo -> cut-out, eye-levelled square crop + face landmarks")

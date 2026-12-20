@@ -12,9 +12,15 @@ def test_version(capsys):
     assert "photo2avatar" in capsys.readouterr().out
 
 
-def test_build_not_yet(capsys):
-    assert cli.main(["build", "selfie.jpg"]) == 2
+def test_build_backend_not_yet(capsys):
+    assert cli.main(["build", "selfie.jpg", "--backend", "trellis"]) == 2
     assert "not implemented" in capsys.readouterr().err
+    assert cli.main(["build", "selfie.jpg", "--where", "hf"]) == 2
+
+
+def test_build_missing_photo(capsys, tmp_path):
+    pytest.importorskip("torch")
+    assert cli.main(["build", str(tmp_path / "nope.jpg"), "-o", str(tmp_path / "out")]) == 1
 
 
 def test_unknown_backend_rejected():

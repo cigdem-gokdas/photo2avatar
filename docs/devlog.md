@@ -30,3 +30,23 @@
 - Frontalisation is not done: a turned head only produces a warning. Revisit if backends struggle with it.
 - Examples are renders of synthetic MakeHuman characters (`scripts/make_examples.py`), so the repository
   never holds a real person's photo.
+
+## Milestone 3: TripoSG, photo -> raw mesh
+
+- `photo2avatar build` runs prep, TripoSG and a clay turnaround render (`blender/render_views.py`).
+  Output: `out/<name>/triposg/raw.glb`, `condition.png`, `generate.json`, `views.png`.
+- Licensing: TripoSG's weights are MIT, but its inference code is partly derived from HunyuanDiT and
+  FlashVDM (Tencent community licenses, not valid in the EU, UK or South Korea). The code is therefore not
+  vendored: it is downloaded on first run from a pinned commit, checksum-verified, and only `triposg/`,
+  `LICENSE`, `NOTICE` are unpacked. README states this in the license table. A clean-room rewrite
+  (diffusers' Apache-2.0 components, no FlashVDM) is planned for milestone 7.
+- 8 GB VRAM: the stock pipeline peaked at 11.9 GB (spilling to shared memory under WSL). Moving the
+  transformer and DINOv2 to the CPU after the last denoising step and using the hierarchical extractor at
+  depth 9 instead of the flash one gives 4.4 GB peak and the same surface (1.3-1.5 M faces), ~70 s.
+  Depth 8 with the flash extractor was faster but visibly blocky.
+- RAM (7.6 GB under WSL): loading the fp32 weights peaked around 7 GB. They are converted to fp16
+  tensor by tensor after download and the fp32 copy is deleted; the process now peaks at ~5 GB, and the
+  pipeline is unloaded before Blender runs.
+- Environment: torch 2.9.1+cu128 pinned (diso is compiled against exactly that version), diffusers <0.34
+  and transformers <4.53 (TripoSG dates from April 2025). uv-managed Python, because the system Python had
+  no headers for building diso.
