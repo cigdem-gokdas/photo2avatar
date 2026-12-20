@@ -146,7 +146,7 @@ TalkingHead's standing poses and plays its gestures (hand up, thumbs up, shrug, 
 
 ![Full-body photos and their avatars in TalkingHead: rest pose, hand up, shrug, namaste](examples/full_body.jpg)
 
-*Synthetic head-to-toe photos and the avatars built from them, in TalkingHead's standing pose and gestures.*
+*Synthetic head-to-toe photos and the avatars built from them, in TalkingHead's standing pose and gestures. The last photo is the hard case: arms against the body and hands on the skirt.*
 
 Check a full-body avatar in headless Chromium (`cd scripts/talkinghead_check && npm install && npx playwright install chromium`):
 `node run.mjs out/NAME/avatar.glb shot.png --full --hips <hips_y from avatar/rig.json> --body F` plays the rest pose and
