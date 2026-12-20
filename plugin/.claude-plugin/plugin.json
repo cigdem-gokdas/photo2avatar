@@ -1,0 +1,21 @@
+{
+  "name": "photo2avatar",
+  "version": "0.1.0",
+  "description": "Turn one photo into a rigged, talking 3D avatar (GLB for TalkingHead) and preview it talking in the browser",
+  "author": {
+    "name": "Çiğdem Gökdaş",
+    "url": "https://github.com/cigdem-gokdas"
+  },
+  "homepage": "https://github.com/cigdem-gokdas/photo2avatar",
+  "repository": "https://github.com/cigdem-gokdas/photo2avatar",
+  "license": "MIT",
+  "keywords": [
+    "avatar",
+    "3d",
+    "talkinghead",
+    "blendshapes",
+    "lip-sync",
+    "image-to-3d"
+  ],
+  "icon": "./.claude-plugin/icon.png"
+}

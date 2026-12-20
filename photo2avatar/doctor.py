@@ -108,10 +108,12 @@ def check_gpu(runner: Runner = run) -> tuple[Check, int | None]:
 
 def check_backends(vram_mib: int | None) -> Check:
     if vram_mib is None:
-        return Check("Local backends", WARN, "none (no GPU)", "Use a remote runner for generation.")
+        return Check("Local backends", WARN, "none (no GPU)",
+                     "Generate the shape remotely with `--where hf`, or use notebooks/colab.ipynb.")
     have = vram_gb(vram_mib)
     parts = []
-    for b in BACKENDS.values():
+    remote = [b.name for b in BACKENDS.values() if not b.local]
+    for b in (b for b in BACKENDS.values() if b.local):
         if have >= b.vram_gb:
             tex = "" if b.texture_vram_gb is None or have >= b.texture_vram_gb else \
                 f", texturing needs {b.texture_vram_gb} GB"
@@ -119,8 +121,10 @@ def check_backends(vram_mib: int | None) -> Check:
         else:
             parts.append(f"{b.name} no (needs {b.vram_gb} GB)")
     default_ok = have >= BACKENDS[DEFAULT_BACKEND].vram_gb
+    if remote:
+        parts.append(f"{', '.join(remote)} via `--where hf`")
     hint = "" if default_ok else f"The default backend ({DEFAULT_BACKEND}) needs about " \
-        f"{BACKENDS[DEFAULT_BACKEND].vram_gb} GB of VRAM; use a remote runner instead."
+        f"{BACKENDS[DEFAULT_BACKEND].vram_gb} GB of VRAM; use `--where hf` or notebooks/colab.ipynb instead."
     return Check("Local backends", OK if default_ok else WARN, "; ".join(parts), hint)
 
 

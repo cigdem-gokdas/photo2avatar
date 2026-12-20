@@ -1,0 +1,12 @@
+{
+  "name": "photo2avatar",
+  "description": "photo2avatar: one photo in, a rigged, talking 3D avatar out",
+  "owner": { "name": "Çiğdem Gökdaş", "url": "https://github.com/cigdem-gokdas" },
+  "plugins": [
+    {
+      "name": "photo2avatar",
+      "source": "./plugin",
+      "description": "Build a talking 3D avatar from a photo and preview it in the browser"
+    }
+  ]
+}

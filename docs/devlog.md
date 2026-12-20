@@ -157,3 +157,20 @@
   without a leading slash could reach files under `/`), Host header check against DNS rebinding, speech
   restarts cleanly, compression timeout no longer crashes the build, NaN barycentrics from zero-area
   triangles are skipped.
+
+## Milestone 8: Claude Code plugin
+
+- `plugin/` (marketplace entry in `.claude-plugin/marketplace.json` at the repository root): a skill
+  (`photo-to-avatar`, the playbook) and an MCP server with `check_setup`, `install`, `build_avatar`,
+  `preview_avatar`. `claude plugin validate` passes for both the plugin and the marketplace.
+- An installed plugin is copied into Claude Code's cache, so it cannot point at a clone. The server is a
+  single script with inline dependencies (`mcp`, Pillow) run by `uv run --script`; the heavy install lives
+  in a clone the `install` tool makes in `$CLAUDE_PLUGIN_DATA` (or `PHOTO2AVATAR_PROJECT`), and the tools
+  call the CLI there. The `VIRTUAL_ENV` of the server's own uv environment has to be dropped before
+  calling `uv run --project`, or uv warns into the output.
+- The Python MCP SDK is at 2.x: `FastMCP` is now `MCPServer`, client fields are snake_case.
+- `build_avatar` returns the log and a 1024 px JPEG of the four views, so Claude can judge the result;
+  `preview_avatar` runs `photo2avatar view` as a child process that ends with the session.
+- Tested through a real stdio MCP client: tool listing, `check_setup` (parsed doctor report),
+  `install` into an empty data folder (clone + `uv sync`), a full `build_avatar` (199 s), `preview_avatar`
+  serving the page, and the viewer stopping when the session closed.

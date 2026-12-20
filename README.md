@@ -3,7 +3,7 @@
 **One photo in, a rigged, talking 3D avatar out.**
 
 > Status: early development. `build` goes from one photo to a GLB that talks and blinks in TalkingHead,
-> `view` shows it talking in Turkish or English; the Claude Code plugin is next.
+> `view` shows it talking in Turkish or English, and a Claude Code plugin drives both.
 
 Open image-to-3D models (TripoSG, Hunyuan3D, TRELLIS) produce a good-looking *statue*: no skeleton,
 no facial expressions, no way to speak. photo2avatar turns that statue into an avatar you can use:
@@ -149,6 +149,27 @@ uv run photo2avatar doctor
 `doctor` checks the GPU and which backends fit in its VRAM, the CUDA toolkit, PyTorch, Blender 4.2+,
 ONNX Runtime on CUDA, the MPFB extension with its CC0 asset packs, Node.js, ffmpeg, free disk space and RAM, and says how to fix
 anything that is missing.
+
+## Claude Code plugin
+
+```
+/plugin install photo2avatar --marketplace cigdem-gokdas/photo2avatar
+```
+
+Then ask for it in plain words ("make a talking avatar from ~/Pictures/me.jpg") or run
+`/photo2avatar:photo-to-avatar ~/Pictures/me.jpg`. The plugin brings a skill (the playbook: check the
+machine, build, preview, what to do when something fails) and a small MCP server (needs only
+[uv](https://docs.astral.sh/uv/)) with four tools:
+
+| Tool | What it does |
+|---|---|
+| `check_setup` | runs `photo2avatar doctor` and passes on each fix |
+| `install` | clones this repository into the plugin's data folder and runs `uv sync --extra triposg` |
+| `build_avatar` | photo -> `avatar.glb`, returns the log and a preview image Claude can look at |
+| `preview_avatar` | starts the viewer for a built avatar and opens the browser |
+
+If you already have a clone set up, point the plugin at it with `PHOTO2AVATAR_PROJECT=/path/to/photo2avatar`
+instead of `install`. The plugin never runs `sudo`: drivers, Blender and other system software stay your call.
 
 ## No big GPU?
 

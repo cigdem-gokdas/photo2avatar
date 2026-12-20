@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "photo2avatar": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--script", "${CLAUDE_PLUGIN_ROOT}/mcp/server.py"]
+    }
+  }
+}
