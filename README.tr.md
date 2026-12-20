@@ -2,8 +2,8 @@
 
 **Tek bir fotoğraftan iskeletli, yüz ifadeleri olan ve konuşabilen 3B avatar.**
 
-> Durum: geliştirme aşamasında. `doctor`, `prep` ve `build`'in ilk yarısı (fotoğraf -> TripoSG ile ham ağ)
-> çalışıyor; temizleme, yüz düzeneği ve iskelet sırada.
+> Durum: geliştirme aşamasında. `doctor`, `prep` ve `build` temiz, dokulu bir heykele kadar çalışıyor;
+> yüz düzeneği ve iskelet sırada.
 
 Açık görüntüden-3B modelleri (TripoSG, Hunyuan3D, TRELLIS) güzel bir *heykel* üretir; iskeleti, yüz
 ifadesi yoktur, konuşamaz. photo2avatar bu heykeli kullanılabilir bir avatara çevirir: Mixamo adlı iskelet,
@@ -13,7 +13,7 @@ doğrudan konuşan bir GLB.
 ```bash
 photo2avatar doctor           # GPU, CUDA, Blender, MPFB, disk ve RAM kontrolü
 photo2avatar prep selfie.jpg  # kişiyi ayır, nesneleri maskele, gözleri hizala, kare kırp
-photo2avatar build selfie.jpg # şimdilik: out/selfie/triposg/raw.glb + views.png
+photo2avatar build selfie.jpg # şimdilik: out/selfie/statue/statue.glb (temiz, gerçek ölçekli, dokulu)
 ```
 
 ## Arka uçlar ve lisanslar

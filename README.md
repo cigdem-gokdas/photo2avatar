@@ -2,8 +2,8 @@
 
 **One photo in, a rigged, talking 3D avatar out.**
 
-> Status: early development. `doctor`, `prep` and the first half of `build` (photo -> raw mesh with
-> TripoSG) work today; clean-up, face rig and skeleton are next.
+> Status: early development. `doctor`, `prep` and `build` up to a clean, textured statue work today;
+> the face rig and skeleton are next.
 
 Open image-to-3D models (TripoSG, Hunyuan3D, TRELLIS) produce a good-looking *statue*: no skeleton,
 no facial expressions, no way to speak. photo2avatar turns that statue into an avatar you can use:
@@ -13,7 +13,7 @@ no facial expressions, no way to speak. photo2avatar turns that statue into an a
 - a GLB that loads straight into [TalkingHead](https://github.com/met4citizen/TalkingHead) and speaks with lip sync
 
 ```bash
-photo2avatar build selfie.jpg      # today: out/selfie/triposg/raw.glb + views.png; soon: out/selfie/avatar.glb
+photo2avatar build selfie.jpg      # today: out/selfie/statue/statue.glb; soon: out/selfie/avatar.glb
 photo2avatar view out/selfie       # before/after viewer, "talk" button   (coming soon)
 ```
 
@@ -45,15 +45,25 @@ It warns when the head is turned, the face is small or partly hidden.
 
 *Synthetic MakeHuman character, not a real person. See [examples](examples/).*
 
-## Raw mesh with TripoSG
+## From photo to textured statue
 
 ```bash
-photo2avatar build selfie.jpg      # prep -> TripoSG -> out/selfie/triposg/raw.glb + views.png
+photo2avatar build selfie.jpg      # prep -> TripoSG -> clean-up + texture -> out/selfie/statue/statue.glb
 ```
 
-![TripoSG turnaround](examples/triposg/ayla.jpg)
+![TripoSG raw mesh](examples/triposg/ayla.jpg)
+![Textured statue](examples/statue/ayla.jpg)
 
-On an 8 GB card a build takes about 1.5 minutes and peaks at 4.4 GB of VRAM: the transformer leaves the GPU
+1. **Shape**: TripoSG, from the prepared cut-out.
+2. **Clean-up**: floaters removed, ragged bottom cut and capped, real-world scale from the eyes
+   (63 mm apart), y up, face towards +z, decimated to 60k triangles and UV-unwrapped in Blender.
+3. **Texture**: the photo is projected wherever the surface faces the camera and is not hidden; the rest
+   (back, sides, top of the head) is filled along the surface from the visible colours, hair from hair only.
+   The generated face rarely puts eyes and mouth exactly where the photo has them, so MediaPipe also runs on
+   a clay render of the mesh and a local warp moves the photo's features onto the geometry's.
+4. `post.json` keeps the photo-mesh projection and the 478 face landmarks in 3D for the face rig.
+
+On an 8 GB card a build takes about 3 minutes; generation peaks at 4.4 GB of VRAM: the transformer leaves the GPU
 before surface extraction, and below 12 GB the hierarchical extractor replaces the faster flash one (which
 peaks above 8 GB). Weights are converted to fp16 once after download (3.8 GB on disk).
 

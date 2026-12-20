@@ -1,6 +1,6 @@
 """Clay turnaround of a mesh: front, three-quarter, side, back in one PNG.
 
-    blender -b --factory-startup -P render_views.py -- in.glb out.png [--size 512] [--up y|z]
+    blender -b --factory-startup -P render_views.py -- in.glb out.png [--size 512] [--textured]
 
 The mesh is centred and scaled to unit height; the camera looks along +Y at its front (-Y side).
 TripoSG and most glTF files are Y-up, which Blender's importer already converts to Z-up.
@@ -16,11 +16,11 @@ from mathutils import Vector
 def args():
     a = sys.argv[sys.argv.index("--") + 1:]
     size = int(a[a.index("--size") + 1]) if "--size" in a else 512
-    return a[0], a[1], size
+    return a[0], a[1], size, "--textured" in a
 
 
 def main():
-    src, dst, size = args()
+    src, dst, size, textured = args()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=src)
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
@@ -36,8 +36,9 @@ def main():
     pivot = bpy.data.objects.new("pivot", None)
     bpy.context.scene.collection.objects.link(pivot)
     for o in meshes:
-        o.data.materials.clear()
-        o.data.materials.append(clay)
+        if not textured:
+            o.data.materials.clear()
+            o.data.materials.append(clay)
         for p in o.data.polygons:
             p.use_smooth = True
         o.parent = pivot

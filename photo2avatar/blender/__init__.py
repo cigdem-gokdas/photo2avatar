@@ -27,6 +27,6 @@ def run(script: str, *args: str, timeout: float = 1800) -> str:
     return p.stdout
 
 
-def render_views(mesh: str | Path, png: str | Path, size: int = 512) -> Path:
-    run("render_views.py", mesh, png, "--size", str(size))
+def render_views(mesh: str | Path, png: str | Path, size: int = 512, textured: bool = False) -> Path:
+    run("render_views.py", mesh, png, "--size", str(size), *(["--textured"] if textured else []))
     return Path(png)

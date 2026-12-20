@@ -53,7 +53,7 @@ def cmd_build(args: argparse.Namespace) -> int:
               "pip install 'photo2avatar[triposg]'", file=sys.stderr)
         return 1
     out = Path(args.out) if args.out else default_out(args.image)
-    print(f"[1/3] preparing {args.image}")
+    print(f"[1/4] preparing {args.image}")
     try:
         r = prepare(args.image, out / "prep")
     except (PrepError, FileNotFoundError) as e:
@@ -63,20 +63,33 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(f"  warning: {w}", file=sys.stderr)
     from .backends import triposg
 
-    print(f"[2/3] generating the shape with TripoSG (seed {args.seed})\n  note: {BACKENDS['triposg'].license_note}")
+    print(f"[2/4] generating the shape with TripoSG (seed {args.seed})\n  note: {BACKENDS['triposg'].license_note}")
     g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps,
                          decoder=args.decoder)
     triposg.unload()
     print(f"  {g.faces:,} faces in {g.seconds:.0f} s ({g.decoder} decoder, peak VRAM {g.peak_vram_gb:.1f} GB)")
-    print("[3/3] rendering preview")
+    print("[3/4] clean-up, metric scale, UVs and texture from the photo")
     from .blender import BlenderError, render_views
+    from .post import postprocess
 
     try:
-        render_views(g.mesh, out / "triposg" / "views.png")
+        info = postprocess(g.mesh, out / "prep", out / "statue", faces=args.faces, tex=args.texture, render=False)
     except BlenderError as e:
-        print(f"  preview skipped: {e}", file=sys.stderr)
-    print(f"raw mesh: {g.mesh}\npreview:  {out / 'triposg' / 'views.png'}\n"
-          "(clean-up, face rig and skeleton come in the next releases)")
+        print(f"photo2avatar build: {e}", file=sys.stderr)
+        return 1
+    for w in info["warnings"]:
+        print(f"  warning: {w}", file=sys.stderr)
+    print(f"  {info['faces']:,} faces, {info['height_m']:.2f} m tall, texture {info['texture']}², "
+          f"face features moved {info['face_shift_px']['median'] if info['face_shift_px'] else 0} px onto the photo")
+    print("[4/4] rendering previews")
+    for mesh, png, tex in ((g.mesh, out / "triposg" / "views.png", False),
+                           (out / "statue" / "statue.glb", out / "statue" / "views.png", True)):
+        try:
+            render_views(mesh, png, textured=tex)
+        except BlenderError as e:
+            print(f"  preview skipped: {e}", file=sys.stderr)
+    print(f"statue:  {out / 'statue' / 'statue.glb'}\npreview: {out / 'statue' / 'views.png'}\n"
+          "(face rig and skeleton come in the next release)")
     return 0
 
 
@@ -112,6 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--steps", type=int, default=50, help="diffusion steps (default: 50)")
     b.add_argument("--decoder", choices=["auto", "flash", "hierarchical"], default="auto",
                    help="surface extraction: flash is faster but needs ~9 GB VRAM (default: auto)")
+    b.add_argument("--faces", type=int, default=60000, help="triangles in the final mesh (default: 60000)")
+    b.add_argument("--texture", type=int, default=2048, help="texture size in pixels (default: 2048)")
     b.set_defaults(func=cmd_build)
 
     pr = sub.add_parser("prep", help="photo -> cut-out, eye-levelled square crop + face landmarks")

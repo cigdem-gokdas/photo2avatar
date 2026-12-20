@@ -1,0 +1,85 @@
+"""Raw generated mesh -> clean, metric, textured statue (GLB).
+
+    statue/statue.glb    decimated mesh, UVs, baseColor texture from the photo (glTF: y up, face +z, metres)
+    statue/albedo.png    the texture
+    statue/post.json     projection photo <-> mesh, scale, 478 face landmarks in 3D, stats
+    statue/views.png     textured turnaround
+    statue/work/         intermediates (dense clean mesh, UV mesh, baked maps)
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import trimesh
+from PIL import Image
+
+from .. import blender
+from .align import FaceWarp, fit_projection, landmarks_3d
+from .clean import clean
+from .texture import make_texture, save_png
+
+BROWS = [105, 334, 66, 296]          # MediaPipe face mesh: upper brow points
+
+
+def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, faces: int = 60000,
+                tex: int = 2048, render: bool = True) -> dict:
+    t0 = time.time()
+    prep, out = Path(prep_dir), Path(out_dir)
+    work = out / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    raw = trimesh.load(raw_glb, force="mesh")
+    rgba = np.asarray(Image.open(prep / "person.png").convert("RGBA"), np.float32) / 255
+    parts = np.asarray(Image.open(prep / "parts.png"))
+    lm_px = np.array(json.loads((prep / "face.json").read_text())["landmarks"])[:, :2]
+
+    proj = fit_projection(raw.vertices, rgba[..., 3])
+    lm_raw = landmarks_3d(raw, lm_px, proj)
+    c = clean(raw, lm_raw)
+    proj = proj.after(c.k, c.t)
+    c.mesh.export(work / "clean.glb")
+
+    # the geometry's own facial landmarks: clay render through the same projection + MediaPipe
+    from ..prep.face import detect_face
+
+    size = rgba.shape[0]
+    blender.run("render_front.py", work / "clean.glb", work / "front.png", proj.s, proj.cx, proj.cy, size)
+    geo = detect_face(Image.open(work / "front.png").convert("RGB"))
+    warnings = []
+    if geo is None:
+        warnings.append("no face found on the mesh render: texture not corrected, landmarks from the photo")
+        photo_map, lm = proj, lm_raw * c.k + c.t
+    else:
+        photo_map = FaceWarp(proj, geo.landmarks[:, :2], lm_px)
+        lm = landmarks_3d(c.mesh, geo.landmarks[:, :2], proj)
+
+    blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
+    low = trimesh.load(work / "uv.glb", force="mesh", process=False)
+    brow_y = float(np.nanmean(lm[BROWS, 1])) if np.isfinite(lm[BROWS, 1]).any() else None
+    albedo, stats = make_texture(low, c.mesh, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
+                                 rgba, photo_map, parts=parts, hair_above_y=brow_y)
+    save_png(albedo, out / "albedo.png")
+    low.visual = trimesh.visual.TextureVisuals(
+        uv=low.visual.uv,
+        material=trimesh.visual.material.PBRMaterial(
+            name="Statue", baseColorTexture=Image.open(out / "albedo.png"), metallicFactor=0.0, roughnessFactor=0.8),
+    )
+    low.export(out / "statue.glb")
+
+    info = {
+        "faces": len(low.faces), "vertices": len(low.vertices), "texture": tex,
+        "height_m": round(float(low.bounds[1, 1] - low.bounds[0, 1]), 3), "scale": c.k,
+        "translation": c.t.tolist(), "removed_components": c.removed_components,
+        "projection": proj.to_dict(), **stats, "warnings": warnings,
+        "face_shift_px": None if geo is None else {"median": round(float(np.median(photo_map.shift)), 1),
+                                                   "max": round(float(photo_map.shift.max()), 1)},
+        "landmarks": [None if not np.isfinite(p).all() else [round(float(x), 5) for x in p] for p in lm],
+    }
+    if render:
+        blender.render_views(out / "statue.glb", out / "views.png", textured=True)
+    info["seconds"] = round(time.time() - t0, 1)
+    (out / "post.json").write_text(json.dumps(info, indent=1, default=float))
+    return info

@@ -50,3 +50,24 @@
 - Environment: torch 2.9.1+cu128 pinned (diso is compiled against exactly that version), diffusers <0.34
   and transformers <4.53 (TripoSG dates from April 2025). uv-managed Python, because the system Python had
   no headers for building diso.
+
+## Milestone 4: clean, metric, textured statue
+
+- `post/`: fit an orthographic front projection to the cut-out's silhouette (IoU 0.94-0.96 on the
+  examples), lift the face landmarks onto the mesh, keep the largest component, cut and cap the ragged
+  bottom, scale so the irises are 63 mm apart (busts come out 0.6-0.76 m tall), origin on the cut floor
+  between the eyes. Blender (`uv_bake.py`) decimates to 60k triangles, Smart UV + concave packing, and
+  bakes per-texel position and normal maps (~25 s).
+- Texture: photo where the surface faces the camera, the Embree ray to the camera is free and the cut-out
+  is solid; elsewhere a harmonic fill over the welded mesh (UV seams split vertices, filling per island
+  left islands without sources black). Fill sources must face the camera more and sit inside the eroded
+  cut-out, otherwise background-tinted silhouette pixels speckle shoulders and arms. Hidden surface above
+  the brows is filled from hair-labelled sources only.
+- The generated faces were 7-15 px (up to 30) off the photo's features, which painted the eyes beside
+  the sockets ("ghost eyes"). MediaPipe on a clay render through the same projection gives the geometry's
+  own landmarks; a thin-plate warp, fading out around the face, moves the photo's features onto them. Each
+  eye moves as a group because lids on a clay render are guesses (per-point shifts squashed eyes into
+  slits). The 3D landmarks in `post.json` now come from the geometry, not from the photo.
+- Uncompressed statue.glb is ~4 MB with a 2048² PNG; meshopt + WebP come with the export step.
+- Known limits: the back has no detail (a striped shirt has a plain back); lighting baked into the photo
+  stays in the texture.
