@@ -57,6 +57,10 @@ def make_handler(out: Path):
             self.wfile.write(data)
 
         def do_GET(self):  # noqa: N802
+            # only our own address: a page elsewhere that rebinds its name to 127.0.0.1 gets nothing
+            port = self.server.server_address[1]
+            if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return self.send_error(HTTPStatus.FORBIDDEN)
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 return self.send((VIEWER / "index.html").read_bytes(), "text/html; charset=utf-8")
@@ -64,7 +68,7 @@ def make_handler(out: Path):
                 return self.send(json.dumps(page_info(out)).encode(), "application/json")
             if path.startswith("/files/") and path[7:] in FILES:
                 f = out / FILES[path[7:]]
-            elif path.count("/") == 1 and (VIEWER / path[1:]).is_file():
+            elif path in ("/viewer.js", "/viewer.css"):
                 f = VIEWER / path[1:]
             else:
                 return self.send_error(HTTPStatus.NOT_FOUND)

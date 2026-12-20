@@ -93,6 +93,10 @@ function timings(text, lang, totalMs = null) {
   return { words, wtimes, wdurations, total: t };
 }
 
+// Chrome lists its voices only after "voiceschanged"
+const voicesReady = !("speechSynthesis" in window) || speechSynthesis.getVoices().length ? Promise.resolve()
+  : new Promise(r => { speechSynthesis.addEventListener("voiceschanged", r, { once: true }); setTimeout(r, 1500); });
+
 function pickVoice(lang) {
   const voices = speechSynthesis.getVoices();
   const want = lang === "tr" ? "tr" : "en";
@@ -110,8 +114,12 @@ async function speak(text, lang, audio = null) {
   head.audioCtx.resume?.();
   const t = timings(text, lang, audio ? audio.duration * 1000 : null);
   const job = { audio: audio || silent(t.total), words: t.words, wtimes: t.wtimes, wdurations: t.wdurations };
+  // a new sentence replaces the one being spoken: voice and lips both start over
+  head.stopSpeaking();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
   state.speaking = true;
-  setTimeout(() => { state.speaking = false; }, t.total + 500);
+  clearTimeout(state.speakTimer);
+  state.speakTimer = setTimeout(() => { state.speaking = false; }, t.total + 500);
   if (audio || !("speechSynthesis" in window)) {
     head.speakAudio(job, { lipsyncLang: lang });
     $("hint").textContent = audio ? "" : "no speech synthesis in this browser: lips only";
@@ -119,14 +127,15 @@ async function speak(text, lang, audio = null) {
   }
   const u = new SpeechSynthesisUtterance(text);
   u.lang = lang === "tr" ? "tr-TR" : "en-US";
+  await voicesReady;
   const voice = pickVoice(lang);
   if (voice) u.voice = voice;
   $("hint").textContent = voice ? `voice: ${voice.name} (browser)` : `no ${u.lang} voice installed: lips only`;
   let started = false;
   const go = () => { if (!started) { started = true; head.speakAudio(job, { lipsyncLang: lang }); } };
   u.onstart = go;
-  setTimeout(go, 400);                     // some browsers never fire onstart without a voice
-  speechSynthesis.cancel();
+  u.onerror = go;                          // no voice at all: lips only
+  setTimeout(go, voice ? 1500 : 300);      // a first utterance can take a while to start; some never fire onstart
   speechSynthesis.speak(u);
 }
 

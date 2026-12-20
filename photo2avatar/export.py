@@ -24,7 +24,10 @@ def compress(src: str | Path, dst: str | Path, timeout: float = 600) -> bool:
         return False
     cmd = [npx, "--yes", GLTF_TRANSFORM, "optimize", str(src), str(dst), "--compress", "meshopt",
            "--texture-compress", "webp", *KEEP]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"glTF-Transform took longer than {timeout:.0f} s") from e
     if p.returncode != 0 or not dst.exists():
         tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:])
         raise RuntimeError(f"glTF-Transform failed:\n{tail}")

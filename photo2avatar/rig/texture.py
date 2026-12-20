@@ -68,6 +68,8 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
     loc, ray, hit_tri = loc[near], ray[near], hit_tri[near]
     col = np.full((len(P), 3), np.nan)
     hb = trimesh.triangles.points_to_barycentric(statue.triangles[hit_tri], loc)
+    good = np.isfinite(hb).all(1)                    # zero-area triangles give NaN: count them as misses
+    hb, hit_tri, ray = hb[good], hit_tri[good], ray[good]
     huv = np.einsum("ij,ijk->ik", hb, statue.visual.uv[statue.faces[hit_tri]])
     H, W = tex_img.shape[:2]
     col[ray] = bilinear(tex_img, np.c_[huv[:, 0] * W, (1 - huv[:, 1]) * H])

@@ -55,3 +55,26 @@ def test_server_serves_only_known_files(out):
 def test_serve_needs_an_avatar(tmp_path):
     with pytest.raises(FileNotFoundError):
         serve(tmp_path, port=0, open_browser=False)
+
+
+def raw_get(base, target, host=None):
+    import socket
+    from urllib.parse import urlparse
+
+    u = urlparse(base)
+    with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+        s.sendall(f"GET {target} HTTP/1.0\r\nHost: {host or u.netloc}\r\n\r\n".encode())
+        return s.recv(64).split(b" ")[1]
+
+
+def test_server_rejects_odd_requests(out):
+    httpd = serve(out, port=0, open_browser=False)
+    try:
+        base = url_of(httpd)
+        assert raw_get(base, "/viewer.js") == b"200"
+        assert raw_get(base, "x/etc") == b"404"              # no leading slash: must not escape VIEWER
+        assert raw_get(base, "x/init") == b"404"
+        assert raw_get(base, "/viewer.js", host="evil.example:80") == b"403"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
