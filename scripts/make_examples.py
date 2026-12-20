@@ -1,9 +1,10 @@
 """Render synthetic example "photos" of MakeHuman people (MPFB, CC0 assets): no real person anywhere.
 
 They exercise photo preparation: a table and a cup in front of the person (object masking),
-a tilted camera (roll alignment), a busy background (matting).
+a tilted camera (roll alignment), a busy background (matting). FULL_BODY are head-to-toe shots for the
+full-body pipeline.
 
-    blender -b -P scripts/make_examples.py -- examples/inputs
+    blender -b -P scripts/make_examples.py -- examples/inputs [names...]
 """
 
 import math
@@ -24,6 +25,20 @@ PEOPLE = [
     ("kerem", {"gender": 1.0, "age": 0.5, "weight": 0.5, "race": {"caucasian": 0.1, "asian": 0.1, "african": 0.8}},
      "young_african_male", "short04.mhclo", "eyebrow004.mhclo", ["male_casualsuit01.mhclo"], -5, True,
      (0.42, 0.50, 0.42)),
+]
+
+
+# name, phenotype, skin, hair, eyebrows, clothes (with shoes), camera roll, arm spread (0 relaxed .. 1 wide), wall
+FULL_BODY = [
+    ("elif", {"gender": 0.0, "age": 0.4, "weight": 0.5, "race": {"caucasian": 0.6, "asian": 0.1, "african": 0.3}},
+     "middleage_caucasian_female", "ponytail01.mhclo", "eyebrow010.mhclo",
+     ["female_sportsuit01.mhclo", "shoes06.mhclo"], 0, 0.0, (0.62, 0.66, 0.70)),
+    ("mert", {"gender": 1.0, "age": 0.5, "weight": 0.6, "race": {"caucasian": 0.8, "asian": 0.1, "african": 0.1}},
+     "young_caucasian_male", "short02.mhclo", "eyebrow001.mhclo",
+     ["male_worksuit01.mhclo", "shoes02.mhclo"], 4, 0.6, (0.74, 0.70, 0.62)),
+    ("deren", {"gender": 0.0, "age": 0.5, "weight": 0.45, "race": {"caucasian": 0.1, "asian": 0.8, "african": 0.1}},
+     "young_asian_female", "bob02.mhclo", "eyebrow010.mhclo",
+     ["female_casualsuit02.mhclo", "shoes05.mhclo"], -3, 0.3, (0.50, 0.56, 0.50)),
 ]
 
 
@@ -55,7 +70,7 @@ def aim(rig, bone, direction):
     bpy.context.view_layer.update()
 
 
-def person(phenotype, skin, hair, eyebrows, clothes):
+def person(phenotype, skin, hair, eyebrows, clothes, spread=0.0):
     from bl_ext.blender_org.mpfb.services import HumanService, TargetService
 
     base = HumanService.get_default_deserialization_settings()
@@ -74,8 +89,8 @@ def person(phenotype, skin, hair, eyebrows, clothes):
     # relaxed arms instead of the A-pose: aim each bone at a world direction
     rig = bm.parent
     for side, sx in (("Left", 1), ("Right", -1)):
-        aim(rig, f"mixamorig:{side}Arm", (sx * 0.22, 0.05, -0.97))
-        aim(rig, f"mixamorig:{side}ForeArm", (sx * 0.12, -0.3, -0.95))
+        aim(rig, f"mixamorig:{side}Arm", (sx * (0.22 + 0.5 * spread), 0.05, -0.97))
+        aim(rig, f"mixamorig:{side}ForeArm", (sx * (0.12 + 0.4 * spread), -0.3, -0.95))
     return bm
 
 
@@ -85,11 +100,16 @@ def top_of(obj):
     return max((ev.matrix_world @ v.co).z for v in ev.to_mesh().vertices)
 
 
-def render(spec, out_dir):
-    name, pheno, skin, hair, brows, clothes, roll, props, wall = spec
+def render(spec, out_dir, full=False):
+    if full:
+        name, pheno, skin, hair, brows, clothes, roll, spread, wall = spec
+        props = False
+    else:
+        name, pheno, skin, hair, brows, clothes, roll, props, wall = spec
+        spread = 0.0
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
-    bm = person(pheno, skin, hair, brows, clothes)
+    bm = person(pheno, skin, hair, brows, clothes, spread)
     top = top_of(bm)
     head_z = top - 0.13                      # roughly eye height
     # room
@@ -124,8 +144,13 @@ def render(spec, out_dir):
     cd.lens = 50
     cam = bpy.data.objects.new("cam", cd)
     sc.collection.objects.link(cam)
-    cam.location = (0.08, -1.25, head_z - 0.02)
-    look = Vector((0, 0, head_z - 0.2)) - cam.location
+    if full:                                 # head to toe, camera at chest height a few metres away
+        cd.lens = 45
+        cam.location = (0.1, -3.4, top * 0.6)
+        look = Vector((0, 0, top * 0.5)) - cam.location
+    else:
+        cam.location = (0.08, -1.25, head_z - 0.02)
+        look = Vector((0, 0, head_z - 0.2)) - cam.location
     cam.rotation_euler = look.to_track_quat("-Z", "Y").to_euler()
     cam.rotation_euler.rotate_axis("Z", math.radians(roll))
     sc.camera = cam
@@ -141,7 +166,7 @@ def render(spec, out_dir):
         sc.cycles.device = "GPU"
     except Exception as e:  # CPU is fine, only slower
         print("cycles gpu:", e)
-    sc.render.resolution_x, sc.render.resolution_y = 768, 1024
+    sc.render.resolution_x, sc.render.resolution_y = (768, 1280) if full else (768, 1024)
     sc.render.image_settings.file_format = "JPEG"
     sc.render.image_settings.quality = 90
     sc.view_settings.view_transform = "AgX"
@@ -157,6 +182,9 @@ def main():
     for spec in PEOPLE:
         if not only or spec[0] in only:
             render(spec, out_dir)
+    for spec in FULL_BODY:
+        if not only or spec[0] in only:
+            render(spec, out_dir, full=True)
 
 
 main()

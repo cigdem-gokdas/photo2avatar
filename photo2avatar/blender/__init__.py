@@ -21,7 +21,10 @@ def run(script: str, *args: str, timeout: float = 1800, blend: str | Path | None
         raise BlenderError("Blender not found (run `photo2avatar doctor`)")
     cmd = [exe, "-b", "--factory-startup", *([str(blend)] if blend else []), "-P", str(HERE / script), "--",
            *map(str, args)]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise BlenderError(f"{script} timed out after {timeout:.0f} s") from e
     if p.returncode != 0 or "Traceback" in p.stderr or "Traceback" in p.stdout:
         tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-15:])
         raise BlenderError(f"{script} failed:\n{tail}")

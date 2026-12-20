@@ -174,9 +174,10 @@ def check_triposg() -> Check:
                      "compile diso).")
     from .backends import triposg
 
-    cached = (triposg.weights_dir() / ".complete").exists()
-    return Check("TripoSG", OK, "installed, " + ("weights cached" if cached else "weights download on first run "
-                                                 "(~7.5 GB)"))
+    mark = triposg.weights_dir() / ".complete"
+    cached = mark.exists() and mark.read_text().strip() == triposg.WEIGHTS_REVISION
+    return Check("TripoSG", OK, "installed, " + ("weights cached" if cached else "weights will download on first "
+                                                 "run (~7.5 GB)"))
 
 
 def check_onnx_gpu() -> Check:
@@ -184,6 +185,7 @@ def check_onnx_gpu() -> Check:
         return Check("ONNX Runtime", FAIL, "not installed", "Reinstall photo2avatar.")
     import onnxruntime as ort
 
+    ort.set_default_logger_severity(3)
     if hasattr(ort, "preload_dlls"):
         try:
             ort.preload_dlls()
@@ -218,7 +220,7 @@ def find_blender() -> str | None:
     cands = glob.glob(os.path.expanduser("~/opt/blender-*/blender")) + glob.glob("/opt/blender*/blender")
     cands += glob.glob("/Applications/Blender.app/Contents/MacOS/Blender")
     cands += glob.glob(r"C:\Program Files\Blender Foundation\Blender */blender.exe")
-    return sorted(cands)[-1] if cands else None
+    return max(cands, key=lambda c: parse_version(c) or ()) if cands else None
 
 
 def check_blender(runner: Runner = run) -> tuple[Check, tuple[int, ...] | None]:

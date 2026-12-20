@@ -235,10 +235,14 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
     heads, tails = tpl.data["bones/head"].astype(float), tpl.data["bones/tail"].astype(float)
     # positions follow the fit, directions stay the template's (upright): players such as TalkingHead set
     # absolute bone rotations, so a skeleton tilted with the photo's head pose would tilt the whole avatar
-    f.bone_head = f.sim(heads) + _idw(V, disp, heads)
+    # one translation for the whole skeleton, taken at the Head joint: per-joint displacements bent the
+    # Neck->Head offset forward by up to 20° more than the template's, so the head nodded about a pivot
+    # behind it whenever TalkingHead turned the neck
+    names = list(tpl.data["bones/names"])
+    h = names.index("Head")
+    f.bone_head = s * (heads - heads[h]) + (f.sim(heads[h:h + 1]) + _idw(V, disp, heads[h:h + 1]))
     f.bone_tail = f.bone_head + s * (tails - heads)
     f.stats["head_tilt_deg"] = round(float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1)))), 1)
-    names = list(tpl.data["bones/names"])
     E = tpl.data["eyes/verts"]
     for bone, side in (("LeftEye", E[:, 0] >= 0), ("RightEye", E[:, 0] < 0)):
         i = names.index(bone)

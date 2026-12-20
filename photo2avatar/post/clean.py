@@ -37,7 +37,8 @@ def clean(raw: trimesh.Trimesh, landmarks: np.ndarray, cut_frac: float = 0.015) 
     m, removed = largest_component(raw)
     lo, hi = m.bounds
     y_cut = lo[1] + cut_frac * (hi[1] - lo[1])
-    m = m.slice_plane([0, y_cut, 0], [0, 1, 0], cap=True)
+    if cut_frac > 0:                         # busts end in a ragged edge; full bodies keep their feet
+        m = m.slice_plane([0, y_cut, 0], [0, 1, 0], cap=True)
     eyes = landmarks[[RIGHT_IRIS, LEFT_IRIS]]
     if np.isnan(eyes).any():
         raise ValueError("eye landmarks did not land on the mesh")

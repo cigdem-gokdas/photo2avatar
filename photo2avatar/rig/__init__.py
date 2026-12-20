@@ -71,6 +71,24 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     lm = load_landmarks(statue_dir / "post.json")
     f = fit(tpl, statue, lm)
     reg = regions(tpl)
+    names = list(tpl.data["bones/names"])
+
+    # full-body photos: limbs on the photo's joints (assemble.py turns them to the A-pose)
+    post = json.loads((statue_dir / "post.json").read_text())
+    face = json.loads((prep_dir / "face.json").read_text())
+    full = post.get("framing") == "full" and bool(face.get("pose"))
+    apose, joints = {}, {}
+    if full:
+        from ..post.align import Projection
+        from .body import joints_3d, place_limbs
+
+        pr = post["projection"]
+        joints = joints_3d(statue, face["pose"], Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0)))
+        th, tt = tpl.data["bones/head"].astype(float), tpl.data["bones/tail"].astype(float)
+        parents = dict(zip(names, (str(x) for x in tpl.data["bones/parent"]), strict=True))
+        limbs = place_limbs(names, parents, f.bone_head, f.bone_tail, th, tt, f.s, joints)
+        apose = {n: (tt[names.index(n)] - th[names.index(n)]).tolist() for n in limbs}
+        full = bool(limbs)
 
     keep_faces = shell_faces(statue, f, tpl, reg)
     # the statue dives under the template towards its cut edge, so the two surfaces cross smoothly instead
@@ -84,7 +102,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     shell = sunk.submesh([np.where(keep_faces)[0]], append=True)
 
     # stand on the skeleton's feet: viewers such as TalkingHead frame a person of real height
-    lift = np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
+    lift = np.zeros(3) if full else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
     for role in f.verts:
         f.verts[role] = f.verts[role] + lift
     f.bone_head, f.bone_tail, f.landmarks = f.bone_head + lift, f.bone_tail + lift, f.landmarks + lift
@@ -99,7 +117,6 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
 
     eye_dir = tpl.mpfb_data / "eyes" / "materials"
     cands = {p.stem.removesuffix("_eye"): eye_texture_iris(p) for p in sorted(eye_dir.glob("*_eye.png"))}
-    face = json.loads((prep_dir / "face.json").read_text())
     from PIL import Image
 
     rgba = np.asarray(Image.open(prep_dir / "person.png").convert("RGBA"), np.float32) / 255
@@ -110,8 +127,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     npz |= {"bones/names": tpl.data["bones/names"], "bones/head": f.bone_head, "bones/tail": f.bone_tail}
     np.savez(work / "fit.npz", **npz)
     np.save(work / "keep.npy", reg["keep"])
-    names = list(tpl.data["bones/names"])
     params = {
+        "full": full, "apose": apose,
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
         "eye_texture": str(eye_dir / f"{eye}_eye.png"), "shell": str(work / "shell.glb"),
         "axes": str(tpl.dir / "rig" / "axes.json"), "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
@@ -125,6 +142,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     info = {"seconds": round(time.time() - t0, 1), "scale": round(f.s, 4), "fit": f.stats, "eye_texture": eye,
             "iris_rgb": None if iris is None else [round(float(c), 3) for c in iris],
             "shell_faces": int(keep_faces.sum()), "statue_faces": len(statue.faces),
-            "lift_m": round(float(lift[1]), 4)}
+            "lift_m": round(float(lift[1]), 4), "body": "full" if full else "bust",
+            "hips_y": round(float(f.bone_head[names.index("Hips"), 1]), 4),
+            "joints": {k: [round(float(x), 4) for x in v] for k, v in joints.items()}}
     (out / "rig.json").write_text(json.dumps(info, indent=1))
     return info

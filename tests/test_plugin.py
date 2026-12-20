@@ -40,3 +40,11 @@ def test_skill_frontmatter():
     text = (ROOT / "plugin" / "skills" / "photo-to-avatar" / "SKILL.md").read_text()
     head = text.split("---")[1]
     assert re.search(r"^name: photo-to-avatar$", head, re.M) and re.search(r"^description: .{50,}", head, re.M)
+
+
+def test_install_docs_use_marketplace_add():
+    for name in ("README.md", "README.tr.md"):
+        text = (ROOT / name).read_text()
+        assert "/plugin marketplace add cigdem-gokdas/photo2avatar" in text
+        assert "/plugin install photo2avatar@photo2avatar" in text
+        assert "--marketplace" not in text

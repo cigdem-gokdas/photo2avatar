@@ -66,6 +66,98 @@ def shell_weights(P, w):
     return {"Head": head, "Neck": neck, "Spine2": 1 - head - neck}
 
 
+# bones the automatic weights leave out: fingers (the generated hands are mittens: they move with Hand),
+# face and helper bones, toe ends
+NO_HEAT = ("Hand", "Eye", "Orbicularis", "Jaw", "HeadTop_End", "Toe_End", "Breast", "Buttock")
+
+
+def heat_weights(shell, rig):
+    """Blender's automatic (bone heat) weights for the whole statue, as {bone: per-vertex array}; vertices
+    the heat solve leaves empty copy their nearest weighted neighbour."""
+    keep = {}
+    for bone in rig.data.bones:
+        keep[bone.name] = bone.use_deform
+        nm = bone.name
+        bone.use_deform = keep[nm] and not (any(t in nm for t in NO_HEAT) and not nm.endswith("Hand"))
+    for o in bpy.context.scene.objects:
+        o.select_set(o in (shell, rig))
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    for bone in rig.data.bones:
+        bone.use_deform = keep[bone.name]
+    n = len(shell.data.vertices)
+    names = {g.index: g.name for g in shell.vertex_groups}
+    W = {}
+    for v in shell.data.vertices:
+        for g in v.groups:
+            if g.weight > 1e-4:
+                W.setdefault(names[g.group], np.zeros(n))[v.index] = g.weight
+    for g in list(shell.vertex_groups):
+        shell.vertex_groups.remove(g)
+    for m in list(shell.modifiers):
+        shell.modifiers.remove(m)
+    total = sum(W.values()) if W else np.zeros(n)
+    empty = total < 1e-3
+    if empty.any() and (~empty).any():
+        from mathutils.kdtree import KDTree
+
+        co = [v.co.copy() for v in shell.data.vertices]
+        good = np.where(~empty)[0]
+        kd = KDTree(len(good))
+        for k, i in enumerate(good):
+            kd.insert(co[i], k)
+        kd.balance()
+        for i in np.where(empty)[0]:
+            j = good[kd.find(co[i])[1]]
+            for w in W.values():
+                w[i] = w[j]
+        total = sum(W.values())
+    print("HEAT", len(W), "bones,", int(empty.sum()), "vertices filled from neighbours")
+    return {k: w / np.maximum(total, 1e-6) for k, w in W.items()}
+
+
+def aim(rig, bone, direction):
+    """Rotate a pose bone about its head so it points along an armature-space direction."""
+    from mathutils import Matrix, Vector
+
+    pb = rig.pose.bones[bone]
+    M = pb.matrix.copy()
+    head = M.translation.copy()
+    cur = (pb.tail - pb.head).normalized()
+    R = cur.rotation_difference(Vector(direction).normalized()).to_matrix().to_4x4()
+    pb.matrix = Matrix.Translation(head) @ R @ Matrix.Translation(-head) @ M
+    bpy.context.view_layer.update()
+
+
+def repose(rig, meshes, targets, axes):
+    """Turn the limbs from the photo's pose to the template's A-pose, bake that into the skinned meshes and
+    make it the rest pose; then roll every bone back to TalkingHead's reference axes."""
+    bpy.context.view_layer.objects.active = rig
+    for o in bpy.context.scene.objects:
+        o.select_set(o is rig)
+    bpy.ops.object.mode_set(mode="POSE")
+    for bone, d in targets.items():
+        aim(rig, bone, b([d])[0])
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for o in meshes:                         # bake the pose into the vertices (no shape keys on these)
+        bpy.context.view_layer.objects.active = o
+        for x in bpy.context.scene.objects:
+            x.select_set(x is o)
+        bpy.ops.object.modifier_apply(modifier="Armature")
+        o.modifiers.new("Armature", "ARMATURE").object = rig
+    bpy.context.view_layer.objects.active = rig
+    for o in bpy.context.scene.objects:
+        o.select_set(o is rig)
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.select_all(action="SELECT")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, ref_z in axes.items():
+        if name in rig.data.edit_bones:
+            rig.data.edit_bones[name].align_roll(ref_z)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
 def main():
     p = json.load(open(sys.argv[sys.argv.index("--") + 1]))
     f = np.load(p["fit"])
@@ -142,12 +234,20 @@ def main():
     for o in bpy.context.scene.objects:
         o.select_set(o is shell)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    if p.get("full"):
+        # glTF splits vertices along UV seams; bone heat needs one connected surface (UVs live on the
+        # face corners in Blender, so welding loses nothing)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.remove_doubles(threshold=1e-6)
+        bpy.ops.object.mode_set(mode="OBJECT")
     shell.parent = rig
     n = len(shell.data.vertices)
     co = np.empty(n * 3)
     shell.data.vertices.foreach_get("co", co)
     gl = co.reshape(-1, 3) @ TO_BLENDER                      # Blender -> glTF (inverse of an orthogonal map)
-    rule = shell_weights(gl, p["weights"])
+    full = bool(p.get("full"))
+    rule = heat_weights(shell, rig) if full else shell_weights(gl, p["weights"])
     # next to the template head the shell copies its weights, so both surfaces move together
     from mathutils.kdtree import KDTree
 
@@ -176,10 +276,14 @@ def main():
             g.add([i], x, "REPLACE")
     mod = shell.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
+    if full:
+        repose(rig, [shell], p["apose"], json.load(open(p["axes"])))
 
     # the avatar is a bust, but players such as TalkingHead stand the lowest skinned point on the floor:
-    # two sub-millimetre triangles on the toes keep that point at the feet
+    # two sub-millimetre triangles on the toes keep that point at the feet (full bodies have real feet)
     verts, faces = [], []
+    if full:
+        return export(p)
     for k, bone in enumerate(("LeftToeBase", "RightToeBase")):
         h = rig.data.bones[bone].head_local
         verts += [tuple(h), (h.x + 3e-4, h.y, h.z), (h.x, h.y, h.z + 3e-4)]
@@ -193,6 +297,10 @@ def main():
         feet.vertex_groups.new(name=bone).add([3 * k, 3 * k + 1, 3 * k + 2], 1.0, "REPLACE")
     feet.modifiers.new("Armature", "ARMATURE").object = rig
 
+    export(p)
+
+
+def export(p):
     for o in bpy.context.scene.objects:
         o.select_set(True)
     bpy.ops.export_scene.gltf(

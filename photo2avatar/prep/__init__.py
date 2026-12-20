@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from . import geometry
-from .face import FACE_OVAL, PARTS, detect_face, part_labels
+from .face import FACE_OVAL, PARTS, detect_face, detect_face_zoomed, part_labels
 from .mask import isolate_person
 from .matting import matte
 
@@ -27,6 +27,7 @@ FILL = 0.9                       # the person's longer side covers this share of
 MAX_INPUT_SIDE = 2048
 MIN_FACE_PX = 120                # in the input photo
 MAX_YAW, MAX_PITCH = 20.0, 20.0  # degrees
+FULL_BODY_FACES = 5.5            # person taller than this many face heights: a full-body shot
 
 
 class PrepError(RuntimeError):
@@ -45,7 +46,15 @@ class PrepResult:
 
 
 def load_image(path: str | Path, max_side: int = MAX_INPUT_SIDE) -> Image.Image:
-    img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    img = ImageOps.exif_transpose(Image.open(path))
+    if img.mode in ("I;16", "I;16B", "I;16L", "I"):   # 16/32-bit greyscale: convert("RGB") would clip to white
+        a = np.asarray(img, np.float64)
+        img = Image.fromarray((a * (255.0 / max(a.max(), 1.0))).round().astype(np.uint8), "L")
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")           # transparent cut-outs go on light grey, not black
+        bg = Image.new("RGBA", rgba.size, (200, 200, 200, 255))
+        img = Image.alpha_composite(bg, rgba)
+    img = img.convert("RGB")
     if max(img.size) > max_side:
         k = max_side / max(img.size)
         img = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)
@@ -63,6 +72,10 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     warnings: list[str] = []
 
     face = detect_face(img)
+    alpha = None
+    if face is None:                         # small face in a full-body shot: look again in the head region
+        alpha = matte(img)
+        face = detect_face_zoomed(img, alpha)
     if face is None:
         raise PrepError("no face found: use a photo where one face is clearly visible")
     if face.n_faces > 1:
@@ -74,7 +87,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
         warnings.append(f"head is turned (yaw {yaw:.0f}°, pitch {pitch:.0f}°); a frontal photo works best")
 
     labels = part_labels(img)
-    m = isolate_person(matte(img), labels, face.box, margin_px=max(img.size) / 128)
+    m = isolate_person(matte(img) if alpha is None else alpha, labels, face.box, margin_px=max(img.size) / 128)
     if not m.person_found:
         warnings.append("person segmentation failed; kept the whole matte")
     oval = face.landmarks[FACE_OVAL, :2].round().astype(int)
@@ -105,14 +118,28 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     lab = Image.fromarray(np.where(np.asarray(a8) > 0, np.asarray(lab), 0).astype(np.uint8), "L")
     lab.save(out / "parts.png")
 
+    # framing: a bust is ~3 face heights tall, a standing person ~7.5
+    face_h = float(np.ptp(face.landmarks[FACE_OVAL, 1]))
+    framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
+
     lm = face.landmarks.copy()
     k = math.sqrt(abs(np.linalg.det(M[:2, :2])))
     lm[:, :2] = geometry.apply(M, lm)
     lm[:, 2] *= k
+    pose = None
+    if framing == "full":                    # joints for the full-body skeleton, in the output frame
+        from .body import detect_pose, pose_warnings
+
+        pose = detect_pose(rgb)
+        if pose is None:
+            warnings.append("no body pose found; the avatar gets a bust rig")
+        else:
+            warnings += pose_warnings(pose)
     res = PrepResult(str(out), math.degrees(roll), yaw, pitch, face.width, m.removed_fraction, warnings)
     meta = {
         "source": str(Path(image).name), "source_size": list(img.size), "size": out_size,
-        "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, **asdict(res),
+        "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, "framing": framing,
+        "pose": pose, **asdict(res),
     }
     meta.pop("out_dir")
     (out / "face.json").write_text(json.dumps(meta, indent=1))

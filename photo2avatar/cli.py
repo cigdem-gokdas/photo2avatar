@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -19,17 +20,25 @@ def _not_yet(what: str) -> int:
     return 2
 
 
+CAUGHT = (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired)
+
+
 def default_out(image: str) -> Path:
     return Path("out") / Path(image).stem
 
 
 def cmd_prep(args: argparse.Namespace) -> int:
+    from PIL import UnidentifiedImageError
+
     from .prep import PrepError, prepare
 
     out = Path(args.out) if args.out else default_out(args.image) / "prep"
     try:
         r = prepare(args.image, out, out_size=args.size)
-    except (PrepError, FileNotFoundError) as e:
+    except UnidentifiedImageError:
+        print(f"photo2avatar prep: {args.image} is not an image file", file=sys.stderr)
+        return 1
+    except (PrepError, OSError) as e:
         print(f"photo2avatar prep: {e}", file=sys.stderr)
         return 1
     print(f"{out}/person.png  (roll {r.roll_deg:+.1f}°, yaw {r.yaw_deg:+.0f}°, pitch {r.pitch_deg:+.0f}°, "
@@ -43,6 +52,8 @@ def cmd_prep(args: argparse.Namespace) -> int:
 def cmd_build(args: argparse.Namespace) -> int:
     import importlib.util
 
+    from PIL import UnidentifiedImageError
+
     from .backends import BACKENDS
     from .prep import PrepError, prepare
 
@@ -53,17 +64,20 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 1
     if local and importlib.util.find_spec("torch") is None:
         print("photo2avatar build: the TripoSG backend needs extra packages: "
-              "pip install 'photo2avatar[triposg]'", file=sys.stderr)
+              "uv sync --extra triposg", file=sys.stderr)
         return 1
     if not local and importlib.util.find_spec("gradio_client") is None:
-        print("photo2avatar build: `--where hf` needs gradio_client: pip install 'photo2avatar[hf]'",
+        print("photo2avatar build: `--where hf` needs gradio_client: uv sync --extra hf",
               file=sys.stderr)
         return 1
     out = Path(args.out) if args.out else default_out(args.image)
     print(f"[1/6] preparing {args.image}")
     try:
         r = prepare(args.image, out / "prep")
-    except (PrepError, FileNotFoundError) as e:
+    except UnidentifiedImageError:
+        print(f"photo2avatar build: {args.image} is not an image file", file=sys.stderr)
+        return 1
+    except (PrepError, OSError) as e:
         print(f"photo2avatar build: {e}", file=sys.stderr)
         return 1
     for w in r.warnings:
@@ -74,8 +88,12 @@ def cmd_build(args: argparse.Namespace) -> int:
     print(f"[2/6] generating the shape with {spec.title} ({'this GPU' if local else 'Hugging Face Space'}, "
           f"seed {args.seed})\n  note: {spec.license_note or spec.license}")
     if local:
-        g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps)
-        triposg.unload()
+        try:
+            g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps)
+            triposg.unload()
+        except CAUGHT as e:
+            print(f"photo2avatar build: {e}", file=sys.stderr)
+            return 1
         print(f"  {g.faces:,} faces in {g.seconds:.0f} s ({g.field_queries / 1e6:.1f} M field queries, "
               f"peak VRAM {g.peak_vram_gb:.1f} GB)")
     else:
@@ -84,8 +102,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         print("  the prepared photo is uploaded to the model's public demo Space")
         cond = out / args.backend / "condition.png"
         cond.parent.mkdir(parents=True, exist_ok=True)
-        triposg.condition_image(out / "prep" / "person.png").save(cond)
         try:
+            triposg.condition_image(out / "prep" / "person.png").save(cond)
             g = hf_space.generate(cond, out / args.backend, args.backend, seed=args.seed)
         except Exception as e:  # noqa: BLE001 - quota, queue and Space errors all end the build the same way
             print(f"photo2avatar build: {hf_space.SPACES[args.backend]}: {e}", file=sys.stderr)
@@ -97,7 +115,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     try:
         info = postprocess(g.mesh, out / "prep", out / "statue", faces=args.faces, tex=args.texture, render=False)
-    except BlenderError as e:
+    except (BlenderError, *CAUGHT) as e:
         print(f"photo2avatar build: {e}", file=sys.stderr)
         return 1
     for w in info["warnings"]:
@@ -110,12 +128,14 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     try:
         rig = build_rig(out / "statue", out / "prep", out / "avatar", tex=args.texture)
-    except (BlenderError, ValueError, RuntimeError) as e:
+    except (BlenderError, *CAUGHT) as e:
         print(f"photo2avatar build: {e}", file=sys.stderr)
         return 1
     fit = rig["fit"]
     print(f"  landmarks {fit['landmark_mm']} mm from the statue's, face surface within "
           f"{fit['face_surface_mm']['p95']} mm (95%), eyes: {rig['eye_texture']}")
+    if rig.get("body") == "full":
+        print(f"  full body: {len(rig.get('joints', {}))} joints from the photo, arms and legs re-posed to the A-pose")
     print("[5/6] compressing (meshopt + WebP)")
     final = out / "avatar.glb"
     try:
@@ -208,6 +228,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:                      # the real command line, not a test
+        from ._quiet import filter_stderr
+
+        filter_stderr()
     args = build_parser().parse_args(argv)
     return args.func(args)
 

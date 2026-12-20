@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import sys
 import urllib.request
@@ -31,6 +32,12 @@ MODELS: dict[str, ModelFile] = {
         "face_landmarker.task",
         "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
         "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff", 3758596, "Apache-2.0 (MediaPipe)",
+    ),
+    "pose-landmarker": ModelFile(
+        "pose_landmarker_heavy.task",
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/"
+        "pose_landmarker_heavy.task",
+        "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b", 30664242, "Apache-2.0 (MediaPipe)",
     ),
     "selfie-multiclass": ModelFile(
         "selfie_multiclass_256x256.tflite",
@@ -72,20 +79,23 @@ def sha256_of(path: Path) -> str:
 
 
 def _download(url: str, dest: Path, size: int) -> None:
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.part")
     req = urllib.request.Request(url, headers={"User-Agent": "photo2avatar"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-        done, last = 0, -1
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-            done += len(chunk)
-            pct = int(100 * done / size) if size else 0
-            if sys.stderr.isatty() and pct != last:
-                print(f"\r  downloading {dest.name}: {pct}%", end="", file=sys.stderr, flush=True)
-                last = pct
-    if sys.stderr.isatty():
-        print(file=sys.stderr)
-    tmp.replace(dest)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+            done, last = 0, -1
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                done += len(chunk)
+                pct = int(100 * done / size) if size else 0
+                if sys.stderr.isatty() and pct != last:
+                    print(f"\r  downloading {dest.name}: {pct}%", end="", file=sys.stderr, flush=True)
+                    last = pct
+        if sys.stderr.isatty():
+            print(file=sys.stderr)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def fetch(key: str) -> Path:

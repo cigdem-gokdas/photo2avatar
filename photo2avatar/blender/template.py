@@ -9,6 +9,8 @@ template.blend and template.npz (glTF coordinates: y up, face towards +z):
   bones/names, bones/head, bones/tail, bones/parent
 """
 
+import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -52,20 +54,29 @@ def mesh_arrays(o):
     return world.astype(np.float32), tris.reshape(-1, 3), keys, names, uv
 
 
+def enable_mpfb():
+    """Module name of the installed MPFB extension, whichever extension repository it came from."""
+    names = [m.__name__ for m in addon_utils.modules() if m.__name__.startswith("bl_ext.")
+             and m.__name__.endswith(".mpfb")]
+    if not names:      # fall back to the registered extension repositories
+        names = [f"bl_ext.{r.module}.mpfb" for r in bpy.context.preferences.extensions.repos
+                 if importlib.util.find_spec(f"bl_ext.{r.module}.mpfb")]
+    if not names:
+        raise RuntimeError("MPFB extension not found (run `photo2avatar doctor`)")
+    addon_utils.enable(names[0], default_set=True)
+    return names[0]
+
+
 def main():
     a = sys.argv[sys.argv.index("--") + 1:]
     out, rig_dir, axes_json = a[0], a[1], a[2]
     os.makedirs(out, exist_ok=True)
-    addon_utils.enable("bl_ext.blender_org.mpfb", default_set=True)
-    from bl_ext.blender_org.mpfb.services import (
-        AssetService,
-        ExportService,
-        FaceService,
-        HumanService,
-        LocationService,
-        TargetService,
-        assetservice,
-    )
+    mpfb = enable_mpfb()
+    services = importlib.import_module(mpfb + ".services")
+    AssetService, ExportService, FaceService, HumanService, LocationService, TargetService = (
+        getattr(services, n) for n in ("AssetService", "ExportService", "FaceService", "HumanService",
+                                       "LocationService", "TargetService"))
+    assetservice = importlib.import_module(mpfb + ".services.assetservice")
 
     # MPFB looks for custom rigs in its user data folder; point it at ours instead of writing there
     assetservice._CUSTOM_RIGS_CACHE = [{"name": "talkinghead", "path": os.path.join(rig_dir, "rig.talkinghead.json"),

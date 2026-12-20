@@ -186,3 +186,24 @@
   fps. Playwright's fake clock drives `requestAnimationFrame`, so pausing the page clock and advancing it
   80 ms per screenshot records TalkingHead at a true 12.5 fps however slow the renderer is.
 - Not done here, waiting for the owner: the `v0.1.0` tag and GitHub release, and a Hugging Face Space.
+
+## After 0.1.0: audits and full body, first version
+
+- Three fresh-eyes reviews (code, output quality, a clean clone run as a new user). Fixed: the plugin's
+  `install` now works without a GPU (hf extra; triposg only with nvcc and a GPU), `check_setup` cannot be
+  hidden by a failed build, `preview_avatar` never reports another folder's server, MPFB found in any
+  extension repository, build errors print one line instead of a traceback, partial downloads are removed,
+  doctor notices stale TripoSG weights, 16-bit and transparent photos load correctly, native log noise
+  (ONNX Runtime, MediaPipe) is filtered from the terminal, plugin install line corrected.
+- Head/neck: the skeleton is now one rigid translation of the template's, taken at the Head joint. The
+  per-joint displacements had bent the Neck->Head offset forward by up to 20°, so the head swung about a
+  pivot behind it whenever TalkingHead moved the neck.
+- Full body: TripoSG handles standing people well (arms apart from the torso, clean legs). New pieces:
+  zoomed face search for small faces, framing detection, feet kept, zoomed mesh-face render, MediaPipe Pose
+  joints with ray-cast depth, limbs in the photo's pose, bone-heat weights, re-pose to the A-pose and apply
+  as rest. Heat weights failed at first: glTF import splits vertices at UV seams, so the surface was in
+  hundreds of islands; welding before the solve fixed it (Blender keeps UVs per corner).
+- glTF-Transform's weld step merged vertices of the full-body outfit with the wrong joints (the torso stayed
+  behind while the hips moved); compression now runs with `--weld false` (size unchanged, 3.1 MB).
+- TalkingHead puts the hips at 1.0 m in its standing poses; a 1.59 m avatar floated 24 cm. The viewer scales
+  the poses' hip height to the avatar's.

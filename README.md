@@ -26,12 +26,12 @@ no facial expressions, no way to speak. photo2avatar turns that statue into an a
 git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
 uv sync --extra triposg            # Linux + NVIDIA GPU (8 GB); see Install
 uv run photo2avatar doctor         # what is missing and how to fix it
-uv run photo2avatar build selfie.jpg   # -> out/selfie/avatar.glb (~3 MB), about 3 minutes
-uv run photo2avatar view out/selfie    # photo | statue | talking avatar in the browser
+uv run photo2avatar build examples/inputs/ayla.jpg   # -> out/ayla/avatar.glb (~3 MB), about 3 minutes
+uv run photo2avatar view out/ayla      # photo | statue | talking avatar in the browser
 ```
 
-No GPU? [Colab](#no-big-gpu) or `--where hf`. In Claude Code: `/plugin install photo2avatar --marketplace
-cigdem-gokdas/photo2avatar`.
+Works on Linux and on Windows through WSL2. No GPU? [Colab](#no-big-gpu) or `--where hf`. In Claude Code:
+`/plugin marketplace add cigdem-gokdas/photo2avatar`, then `/plugin install photo2avatar@photo2avatar`.
 
 ## Backends and licenses
 
@@ -136,7 +136,32 @@ node run.mjs ../../out/selfie/avatar.glb shot.png    # prints {"ok": true, ...}:
 ```
 
 Known limits: lighting baked into the photo stays in the texture (bright photos look washed out under
-TalkingHead's lights); the arms are part of the clothes and do not follow hand gestures.
+TalkingHead's lights). In a bust the arms are part of the clothes and do not follow hand gestures; a
+full-body photo gives moving arms and legs (below).
+
+## Full body (first version)
+
+A head-to-toe photo (arms a little away from the sides works best) gives a full-body avatar that takes
+TalkingHead's standing poses and plays its gestures (hand up, thumbs up, shrug, namaste):
+
+![Full-body photos and their avatars in TalkingHead: rest pose, hand up, shrug, namaste](examples/full_body.jpg)
+
+*Synthetic head-to-toe photos and the avatars built from them, in TalkingHead's standing pose and gestures.*
+
+- `prep` notices a standing person (taller than ~5.5 face heights), finds a face that is too small for the
+  whole photo in a zoomed crop, and reads 33 body landmarks with MediaPipe Pose (Apache-2.0, downloaded on
+  first use). It warns about hidden joints, raised arms and arms against the body.
+- The clean-up keeps the feet, and the mesh's own face is found in a zoomed clay render.
+- The rig puts each limb joint at the photo's x/y and the middle of the statue's cross-section in depth (feet
+  from the mesh itself), skins the statue with Blender's bone-heat weights, turns the arms and legs to the
+  A-pose TalkingHead's bone axes assume and makes that the rest pose. The face rig is the same as for busts.
+
+TalkingHead's standing poses place the hips 1.0 m above the floor, which suits people around 1.75 m. The
+viewer scales that to the avatar's own hip height (`hips_y` in `avatar/rig.json`); in your own page do the
+same for every `head.poseTemplates[*].props["Hips.position"]` before `showAvatar`.
+
+Not yet: fingers (the generated hands are mittens and move as one), arms that touch the body in the photo,
+skirts and long loose hair.
 
 ## Viewer
 
@@ -169,7 +194,8 @@ anything that is missing.
 ## Claude Code plugin
 
 ```
-/plugin install photo2avatar --marketplace cigdem-gokdas/photo2avatar
+/plugin marketplace add cigdem-gokdas/photo2avatar
+/plugin install photo2avatar@photo2avatar
 ```
 
 Then ask for it in plain words ("make a talking avatar from ~/Pictures/me.jpg") or run

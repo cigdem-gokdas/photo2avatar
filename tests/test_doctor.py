@@ -91,3 +91,14 @@ def test_ram():
 def test_render_has_summary():
     text = doctor.render([doctor.Check("A", OK, "fine"), doctor.Check("B", FAIL, "broken", "fix it")])
     assert "-> fix it" in text and "1 ok, 0 warning(s), 1 problem(s)" in text
+
+
+def test_find_blender_sorts_by_version(tmp_path, monkeypatch):
+    for v in ("4.9.0", "4.10.1"):
+        exe = tmp_path / "opt" / f"blender-{v}" / "blender"
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+    monkeypatch.delenv("PHOTO2AVATAR_BLENDER", raising=False)
+    monkeypatch.setattr(doctor.shutil, "which", lambda _: None)
+    monkeypatch.setattr(doctor.os.path, "expanduser", lambda p: p.replace("~", str(tmp_path)))
+    assert "4.10.1" in doctor.find_blender()

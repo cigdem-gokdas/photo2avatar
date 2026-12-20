@@ -62,8 +62,17 @@ if (info.statue) statueView($("statue"), info.statue);
 else $("statue").innerHTML = '<p class="status">no statue</p>';
 
 // --- avatar ---------------------------------------------------------------------------------------------
+const full = info.body === "full";
 const head = new TalkingHead($("avatar"), {
-  ttsEndpoint: "none", lipsyncModules: ["en", "tr"], cameraView: "head", avatarMood: "neutral" });
+  ttsEndpoint: "none", lipsyncModules: ["en", "tr"], cameraView: full ? "full" : "head", avatarMood: "neutral" });
+// TalkingHead's standing poses put the hips at 1.0 m (its sample avatars are ~1.75 m tall): scale that to this
+// avatar's own hip height so a shorter or taller person stands on the floor
+if (full && info.hips_y) {
+  for (const p of Object.values(head.poseTemplates)) {
+    const hp = p.props?.["Hips.position"];
+    if (hp) p.props["Hips.position"] = { ...hp, y: hp.y * info.hips_y };
+  }
+}
 try {
   await head.showAvatar({ url: info.avatar, body: "M", lipsyncLang: "en", avatarMood: "neutral" },
                         ev => { if (ev.lengthComputable) $("status").textContent = `loading ${Math.round(100 * ev.loaded / ev.total)}%`; });
@@ -74,6 +83,7 @@ try {
   $("status").textContent = `could not load the avatar: ${e.message}`;
   state.errors.push(String(e));
 }
+if (full) $("view").value = "full";
 $("view").addEventListener("change", () => head.setView($("view").value));
 
 // Word timings: syllables (vowel groups) at a speaking pace, stretched to the audio when its length is known.

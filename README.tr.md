@@ -19,11 +19,25 @@ ifadesi yoktur, konuşamaz. photo2avatar bu heykeli kullanılabilir bir avatara 
 doğrudan konuşan bir GLB.
 
 ```bash
-photo2avatar doctor           # GPU, CUDA, Blender, MPFB, disk ve RAM kontrolü
-photo2avatar prep selfie.jpg  # kişiyi ayır, nesneleri maskele, gözleri hizala, kare kırp
-photo2avatar build selfie.jpg # -> out/selfie/avatar.glb (~3 MB, iskeletli, 52 ARKit + 15 viseme)
-photo2avatar view out/selfie  # fotoğraf, heykel ve konuşan avatar tarayıcıda (Türkçe / İngilizce)
+git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
+uv sync --extra triposg            # Linux + NVIDIA GPU (8 GB); Windows'ta WSL2 ile de çalışır
+uv run photo2avatar doctor         # neyin eksik olduğu ve nasıl düzeltileceği
+uv run photo2avatar build examples/inputs/ayla.jpg   # -> out/ayla/avatar.glb (~3 MB), yaklaşık 3 dakika
+uv run photo2avatar view out/ayla  # fotoğraf | heykel | konuşan avatar, tarayıcıda (Türkçe / İngilizce)
 ```
+
+GPU yok mu? `--where hf` ya da Colab kullanın.
+
+## Tüm vücut (ilk sürüm)
+
+Baştan ayağa çekilmiş bir fotoğraf (kollar yanlardan biraz açık) tüm vücut avatarı verir: TalkingHead'in
+ayakta duruş pozlarını alır, el kaldırma, başparmak, omuz silkme ve namaste jestlerini oynar. Eklemler
+MediaPipe Pose ile fotoğraftan, derinlikleri heykelin kesitinden bulunur; heykel Blender'ın ısı ağırlıklarıyla
+iskelete bağlanır, kollar ve bacaklar A-pozuna çevrilip dinlenme pozu yapılır. Henüz yok: parmaklar (eller
+tek parça hareket eder), fotoğrafta gövdeye değen kollar, etek ve uzun dökümlü saç. Ayrıntılar İngilizce
+README'de.
+
+![Tam boy fotoğraflar ve TalkingHead'deki avatarları](examples/full_body.jpg)
 
 ## Arka uçlar ve lisanslar
 
@@ -49,8 +63,8 @@ kara kutu olarak gözlenen giriş/çıkışlarından yola çıkarak yeniden yaza
 görüntü ve tohumla her adım orijinalle fp16 hassasiyetinde (~1e-3) aynı; 50 adımda farklar büyür ve son
 şekiller boyutlarının ~%0,4'ü kadar ayrışır. Bu bir mühendislik notudur, hukuki görüş değildir.
 
-**Claude Code eklentisi**: `/plugin install photo2avatar --marketplace cigdem-gokdas/photo2avatar` ile
-kurulur; sonra "~/Resimler/ben.jpg'den konuşan bir avatar yap" demek yeter. Eklenti bir beceri (makineyi
+**Claude Code eklentisi**: önce `/plugin marketplace add cigdem-gokdas/photo2avatar`, sonra
+`/plugin install photo2avatar@photo2avatar` ile kurulur; sonra "~/Resimler/ben.jpg'den konuşan bir avatar yap" demek yeter. Eklenti bir beceri (makineyi
 denetle, üret, önizle, hata olursa ne yapılır) ve dört araçlı küçük bir MCP sunucusu getirir:
 `check_setup`, `install`, `build_avatar`, `preview_avatar`. `sudo` gerektiren kurulumlar her zaman size
 bırakılır.

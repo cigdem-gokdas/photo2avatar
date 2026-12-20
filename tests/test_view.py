@@ -24,6 +24,7 @@ def out(tmp_path):
 
 def test_page_info(out):
     info = page_info(out)
+    assert info["folder"] == str(out.resolve())
     assert info["name"] == "selfie" and info["avatar"] == "files/avatar.glb" and info["statue"] is None
     assert "0.71 m tall statue, 60,000 faces" in info["facts"]
     assert any("eyes brown" in f for f in info["facts"])

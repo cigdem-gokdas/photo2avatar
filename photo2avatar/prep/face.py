@@ -88,6 +88,36 @@ def detect_face(img: Image.Image) -> Face | None:
     return Face(faces[i], pose, len(faces))
 
 
+def detect_face_zoomed(img: Image.Image, alpha: np.ndarray, size: int = 768) -> Face | None:
+    """Look for a face that is too small to find in the whole photo (full-body shots): crop the top of the
+    person's silhouette, enlarge it and search there; landmarks come back in the photo's pixels."""
+    ys, xs = np.nonzero(alpha > 0.5)
+    if len(xs) == 0:
+        return None
+    x0, y0, x1, y1 = xs.min(), ys.min(), xs.max(), ys.max()
+    h = y1 - y0
+    for frac in (0.18, 0.3, 0.5):            # head, head and shoulders, upper body
+        side = max(frac * h, 0.6 * frac * h + 0.2 * (x1 - x0), 64)
+        top = max(0.0, y0 - 0.1 * side)
+        # centre on the silhouette's top part (the head), not on outstretched arms
+        band = xs[ys < y0 + frac * h * 0.5]
+        cx = (band.min() + band.max()) / 2 if len(band) else (x0 + x1) / 2
+        box = (int(max(0, cx - side / 2)), int(top),
+               int(min(img.width, cx + side / 2)), int(min(img.height, top + side)))
+        crop = img.crop(box)
+        k = size / max(crop.size)
+        if k <= 1.05:
+            continue
+        face = detect_face(crop.resize((round(crop.width * k), round(crop.height * k)), Image.LANCZOS))
+        if face is not None:
+            lm = face.landmarks.copy()
+            lm /= k
+            lm[:, 0] += box[0]
+            lm[:, 1] += box[1]
+            return Face(lm, face.pose, face.n_faces)
+    return None
+
+
 def part_labels(img: Image.Image) -> np.ndarray:
     """(H, W) uint8 labels, see PARTS."""
     mask = _segmenter().segment(_mp_image(img)).category_mask.numpy_view()

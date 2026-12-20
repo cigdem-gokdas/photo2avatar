@@ -18,6 +18,7 @@ STD = np.array([0.229, 0.224, 0.225], np.float32)
 def _session():
     import onnxruntime as ort
 
+    ort.set_default_logger_severity(3)
     if hasattr(ort, "preload_dlls"):          # CUDA/cuDNN from the nvidia-* wheels
         try:
             ort.preload_dlls()

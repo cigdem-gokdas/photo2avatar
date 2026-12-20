@@ -6,7 +6,7 @@
 
 A small stdio server (only `mcp` and Pillow). The heavy work runs in a full photo2avatar install, found in
 this order:
-  1. PHOTO2AVATAR_PROJECT: a clone where `uv sync --extra triposg` has run;
+  1. PHOTO2AVATAR_PROJECT: a clone where `uv sync --extra triposg` (or `--extra hf`) has run;
   2. $CLAUDE_PLUGIN_DATA/photo2avatar: the clone the `install` tool makes;
   3. `photo2avatar` on PATH.
 """
@@ -51,9 +51,10 @@ def project() -> Path | None:
     return None
 
 
-def command() -> list[str]:
+def command(extra: str | None = "triposg") -> list[str]:
+    """extra: which optional dependency set `uv run` syncs (None: leave the environment alone)."""
     if p := project():
-        return ["uv", "run", "--project", str(p), "--extra", "triposg", "photo2avatar"]
+        return ["uv", "run", "--project", str(p), *(["--extra", extra] if extra else []), "photo2avatar"]
     if exe := shutil.which("photo2avatar"):
         return [exe]
     raise RuntimeError("photo2avatar is not installed yet: call the `install` tool (or set "
@@ -65,8 +66,15 @@ def env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
 
 
-def run(args: list[str], cwd: Path, timeout: int, last: int = 60) -> tuple[int, str]:
-    p = subprocess.run(command() + args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env())
+def has_cuda_toolchain() -> bool:
+    """An NVIDIA GPU and nvcc: what building the `triposg` extra (diso) needs."""
+    home = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")
+    nvcc = shutil.which("nvcc") or (home and os.access(Path(home) / "bin" / "nvcc", os.X_OK))
+    return bool(shutil.which("nvidia-smi") and nvcc)
+
+
+def run(args: list[str], cwd: Path, timeout: int, last: int = 60, extra: str | None = "triposg") -> tuple[int, str]:
+    p = subprocess.run(command(extra) + args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env())
     lines = [ln for ln in (p.stdout + p.stderr).splitlines()
              if not ln.lstrip().startswith(NOISE) and "onnxruntime" not in ln]
     return p.returncode, "\n".join(lines[-last:])
@@ -90,9 +98,11 @@ def check_setup() -> str:
     """Check this machine for photo2avatar (GPU, CUDA toolkit, Blender + MPFB, Node.js, disk, RAM). Each
     failing check says how to fix it. Call first on a new machine and after a failed build."""
     try:
-        code, out = run(["doctor", "--json"], Path.cwd(), 600, last=100_000)
+        code, out = run(["doctor", "--json"], Path.cwd(), 600, last=100_000, extra=None)
     except RuntimeError as e:
         return str(e)
+    except subprocess.TimeoutExpired:
+        return "doctor did not finish within 10 minutes (is `uv` still downloading packages?): try again."
     try:
         checks, _ = json.JSONDecoder().raw_decode(out[out.index("["):])
     except ValueError:
@@ -104,8 +114,9 @@ def check_setup() -> str:
 
 @mcp.tool()
 def install(update: bool = False) -> str:
-    """Clone photo2avatar into the plugin's data folder and install it with uv (PyTorch, compiles one CUDA
-    extension: needs the CUDA toolkit; several minutes and ~6 GB). Model weights (~7.5 GB) download on the
+    """Clone photo2avatar into the plugin's data folder and install it with uv. With an NVIDIA GPU and the CUDA
+    toolkit (nvcc) it also installs PyTorch and compiles one CUDA extension (several minutes, ~6 GB); without,
+    only the Hugging Face client (build_avatar with where="hf"). Model weights (~7.5 GB) download on the
     first build. Blender, MPFB and Node.js are separate: check_setup says how to get them.
     update: pull the latest version first if already cloned."""
     clone = plugin_clone()
@@ -127,14 +138,17 @@ def install(update: bool = False) -> str:
             p = subprocess.run(["git", "-C", str(clone), "pull", "--ff-only"], capture_output=True, text=True,
                                timeout=600)
             log.append(p.stdout + p.stderr)
-        p = subprocess.run(["uv", "sync", "--extra", "triposg"], cwd=clone, capture_output=True, text=True,
-                           timeout=3600, env=env())
+        extras = ["hf"] + (["triposg"] if has_cuda_toolchain() else [])
+        flags = [a for x in extras for a in ("--extra", x)]
+        p = subprocess.run(["uv", "sync", *flags], cwd=clone, capture_output=True, text=True, timeout=3600, env=env())
     except subprocess.TimeoutExpired as e:
         return f"install timed out: {e}"
     tail = "\n".join((p.stdout + p.stderr).splitlines()[-25:])
     if p.returncode:
         return f"uv sync failed (exit {p.returncode}):\n{tail}"
-    return f"installed in {clone}. Next: check_setup.\n{tail}"
+    note = "" if "triposg" in extras else (" No NVIDIA GPU or nvcc found, so the local `triposg` extra was skipped: "
+                                          "build with where=\"hf\", or install the CUDA toolkit and run install again.")
+    return f"installed in {clone} (extras: {', '.join(extras)}).{note} Next: check_setup.\n{tail}"
 
 
 @mcp.tool()
@@ -156,7 +170,7 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
     out = Path(out_dir).expanduser().resolve() if out_dir else img.parent / "out" / img.stem
     args = ["build", str(img), "-o", str(out), "--where", where, "--backend", backend, "--seed", str(seed)]
     try:
-        code, log = run(args, img.parent, 3600)
+        code, log = run(args, img.parent, 3600, extra="triposg" if where == "local" else "hf")
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         return [f"build did not run: {e}"]
     if code != 0:
@@ -166,6 +180,41 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
     if im := preview(out / "avatar" / "views.png"):
         result.append(im)
     return result
+
+
+class _NoProc:
+    """Stand-in for a viewer this server did not start (nothing to stop)."""
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        pass
+
+
+def _info(url: str) -> dict | None:
+    try:
+        return json.loads(urllib.request.urlopen(url + "info.json", timeout=1).read())
+    except (OSError, ValueError):
+        return None
+
+
+def _serves(url: str, out: Path) -> bool:
+    """Is the viewer at `url` showing this folder?"""
+    return (info := _info(url)) is not None and info.get("folder") == str(out)
+
+
+def _free_port(port: int, out: Path) -> int:
+    """`port` if it is free or already serves `out`, else the next free one."""
+    import socket
+
+    for p in range(port, port + 50):
+        if _serves(f"http://127.0.0.1:{p}/", out):
+            return p
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", p)) != 0:
+                return p
+    return port
 
 
 @mcp.tool()
@@ -179,25 +228,29 @@ def preview_avatar(folder: str, port: int = 8765, open_browser: bool = True) -> 
     key = str(out)
     proc_url = _VIEWERS.get(key)
     if proc_url is None or proc_url[0].poll() is not None:
-        try:
-            args = ["view", str(out), "--port", str(port)] + ([] if open_browser else ["--no-browser"])
-            proc = subprocess.Popen(command() + args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                    env=env())
-        except RuntimeError as e:
-            return [str(e)]
+        port = _free_port(port, out)
         url = f"http://127.0.0.1:{port}/"
-        for _ in range(120):                    # `uv run` may need a moment the first time
-            if proc.poll() is not None:
-                return [f"viewer stopped: {proc.stderr.read()[-800:]}"]
+        if not _serves(url, out):               # else something already serves this very folder: reuse it
+            logfile = out / "viewer.log"
             try:
-                urllib.request.urlopen(url + "info.json", timeout=1).read()
-                break
-            except OSError:
+                args = ["view", str(out), "--port", str(port)] + ([] if open_browser else ["--no-browser"])
+                with open(logfile, "w") as log:
+                    proc = subprocess.Popen(command() + args, stdout=subprocess.DEVNULL, stderr=log, env=env())
+            except (RuntimeError, OSError) as e:
+                return [str(e)]
+            for _ in range(120):                # `uv run` may need a moment the first time
+                if proc.poll() is not None:
+                    return [f"viewer stopped: {logfile.read_text()[-800:]}"]
+                if _serves(url, out):
+                    break
                 time.sleep(0.5)
+            else:
+                proc.terminate()
+                return [f"viewer did not answer on {url} (log: {logfile})"]
+            _VIEWERS[key] = (proc, url)
         else:
-            proc.terminate()
-            return [f"viewer did not answer on {url}"]
-        _VIEWERS[key] = proc_url = (proc, url)
+            _VIEWERS[key] = (_NoProc(), url)
+        proc_url = _VIEWERS[key]
     result: list = [f"viewer: {proc_url[1]} (serves only this folder's photo, statue and avatar)"]
     if im := preview(out / "avatar" / "views.png"):
         result.append(im)

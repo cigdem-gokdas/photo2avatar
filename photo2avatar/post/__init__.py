@@ -34,11 +34,13 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     raw = trimesh.load(raw_glb, force="mesh")
     rgba = np.asarray(Image.open(prep / "person.png").convert("RGBA"), np.float32) / 255
     parts = np.asarray(Image.open(prep / "parts.png"))
-    lm_px = np.array(json.loads((prep / "face.json").read_text())["landmarks"])[:, :2]
+    face_meta = json.loads((prep / "face.json").read_text())
+    lm_px = np.array(face_meta["landmarks"])[:, :2]
+    full = face_meta.get("framing") == "full"
 
     proj = fit_projection(raw.vertices, rgba[..., 3])
     lm_raw = landmarks_3d(raw, lm_px, proj)
-    c = clean(raw, lm_raw)
+    c = clean(raw, lm_raw, cut_frac=0.0 if full else 0.015)
     proj = proj.after(c.k, c.t)
     c.mesh.export(work / "clean.glb")
 
@@ -46,8 +48,18 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     from ..prep.face import detect_face
 
     size = rgba.shape[0]
-    blender.run("render_front.py", work / "clean.glb", work / "front.png", proj.s, proj.cx, proj.cy, size)
+    # small faces (full-body shots) are rendered zoomed in around the face, then mapped back
+    face_w = float(np.ptp(lm_px[:, 0]))
+    z = float(np.clip(0.3 * size / max(face_w, 1.0), 1.0, 6.0))
+    u0, v0 = (lm_px.min(0) + lm_px.max(0)) / 2 if z > 1.2 else (size / 2, size / 2)
+    if z <= 1.2:
+        z = 1.0
+    blender.run("render_front.py", work / "clean.glb", work / "front.png", proj.s * z,
+                (proj.cx - u0) * z + size / 2, (proj.cy - v0) * z + size / 2, size)
     geo = detect_face(Image.open(work / "front.png").convert("RGB"))
+    if geo is not None and z != 1.0:
+        geo.landmarks[:, :2] = (geo.landmarks[:, :2] - size / 2) / z + np.array([u0, v0])
+        geo.landmarks[:, 2] /= z
     warnings = []
     if geo is None:
         warnings.append("no face found on the mesh render: texture not corrected, landmarks from the photo")
@@ -70,7 +82,7 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     low.export(out / "statue.glb")
 
     info = {
-        "faces": len(low.faces), "vertices": len(low.vertices), "texture": tex,
+        "faces": len(low.faces), "vertices": len(low.vertices), "texture": tex, "framing": "full" if full else "bust",
         "height_m": round(float(low.bounds[1, 1] - low.bounds[0, 1]), 3), "scale": c.k,
         "translation": c.t.tolist(), "removed_components": c.removed_components,
         "projection": proj.to_dict(), **stats, "warnings": warnings,

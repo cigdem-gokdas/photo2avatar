@@ -9,7 +9,7 @@ uv sync --extra triposg --extra hf
 uv run photo2avatar doctor
 ```
 
-`doctor` checks Python, CUDA, Blender and the downloaded models, and tells you what is missing.
+`doctor` checks the GPU, CUDA toolkit, PyTorch, Blender with MPFB, Node.js, ffmpeg, disk and RAM, and the TripoSG weights, and says how to fix what is missing.
 Blender (with MPFB) is needed for the rig and bake steps; it is always run headless.
 
 ## Checks

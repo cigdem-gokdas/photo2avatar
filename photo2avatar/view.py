@@ -32,14 +32,20 @@ def page_info(out: Path) -> dict:
                 facts.append(fmt.format(**json.loads(p.read_text())))
             except (KeyError, ValueError, TypeError):
                 pass
+    body, hips_y = "bust", None
+    try:
+        rig = json.loads((out / "avatar/rig.json").read_text())
+        body, hips_y = rig.get("body", "bust"), rig.get("hips_y")
+    except (OSError, ValueError):
+        pass
     avatar = out / FILES["avatar.glb"]
     if avatar.exists():
         facts.append(f"avatar.glb {avatar.stat().st_size / 1e6:.1f} MB")
     return {
-        "name": out.name, "facts": facts,
+        "name": out.name, "folder": str(out.resolve()), "facts": facts,
         "photo": "files/photo.png" if (out / FILES["photo.png"]).exists() else None,
         "statue": "files/statue.glb" if (out / FILES["statue.glb"]).exists() else None,
-        "avatar": "files/avatar.glb" if avatar.exists() else None,
+        "avatar": "files/avatar.glb" if avatar.exists() else None, "body": body, "hips_y": hips_y,
     }
 
 
