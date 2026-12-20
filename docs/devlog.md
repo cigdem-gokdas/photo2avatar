@@ -107,3 +107,17 @@
   fully; final GLBs 2.7-3.1 MB after meshopt + WebP. Full build ~190 s on the RTX 4060.
 - Known limits: photo lighting stays in the texture (bright synthetic photos look pale under TalkingHead's
   lights), faint seams can remain at the forehead in path-traced renders, arms are rigid with the chest.
+
+## Milestone 6: viewer
+
+- `photo2avatar view out/<name>`: a small threaded HTTP server (standard library) serves a static page and
+  exactly three files of the build (photo, statue, avatar); anything else is a 404, path tricks included.
+  Inside WSL the Windows browser is opened with `wslview` or `explorer.exe` (WSL forwards localhost).
+- Page: photo | statue turntable (three.js, meshopt decoder) | TalkingHead avatar. Talking needs no API
+  key: browser speech synthesis (tr-TR / en-US voice if installed) plays the sound, and TalkingHead gets a
+  silent buffer with word timings estimated from syllables (vowel groups, ~210 ms each), so its Turkish
+  and English lip-sync modules pick the visemes. With an audio file the same timings are stretched over
+  its length. Real word timings (TTS with boundaries) would sync better; that is for later.
+- TalkingHead's "F" body poses sway the hips sideways, which pushes a bust out of the frame; the "M"
+  poses and the head camera suit a bust. Its own MPFB sample is framed off-centre the same way.
+- Checked headless: page loads, Turkish text drives the avatar, no console errors or warnings.

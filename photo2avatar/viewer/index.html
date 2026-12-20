@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photo2avatar</title>
+<link rel="stylesheet" href="viewer.css">
+<!-- three.js (MIT) and TalkingHead (MIT, pinned commit) from jsDelivr -->
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js/+esm",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/",
+ "talkinghead":"https://cdn.jsdelivr.net/gh/met4citizen/TalkingHead@7dfb8c08d76ade04d399c9f93347d606cfa426f1/modules/talkinghead.mjs"}}</script>
+</head>
+<body>
+<header>
+  <h1>photo2avatar <span id="name"></span></h1>
+  <p id="facts"></p>
+</header>
+<main>
+  <section class="panel">
+    <h2>Photo</h2>
+    <div class="stage"><img id="photo" alt="prepared photo"></div>
+  </section>
+  <section class="panel">
+    <h2>Statue <small>(image-to-3D)</small></h2>
+    <div class="stage" id="statue"></div>
+  </section>
+  <section class="panel wide">
+    <h2>Avatar <small>(rigged, talking)</small></h2>
+    <div class="stage" id="avatar"><p class="status" id="status">loading…</p></div>
+    <form id="talk">
+      <textarea id="text" rows="2"></textarea>
+      <div class="row">
+        <select id="lang" aria-label="language">
+          <option value="en">English</option>
+          <option value="tr">Türkçe</option>
+        </select>
+        <button type="submit" id="speak">Speak</button>
+        <label class="file">Audio file… <input type="file" id="audio" accept="audio/*"></label>
+        <select id="view" aria-label="camera">
+          <option value="head">head</option>
+          <option value="upper">upper body</option>
+          <option value="full">full</option>
+        </select>
+      </div>
+      <p class="hint" id="hint"></p>
+    </form>
+  </section>
+</main>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

@@ -14,7 +14,7 @@ no facial expressions, no way to speak. photo2avatar turns that statue into an a
 
 ```bash
 photo2avatar build selfie.jpg      # -> out/selfie/avatar.glb (~3 MB)
-photo2avatar view out/selfie       # before/after viewer, "talk" button   (coming soon)
+photo2avatar view out/selfie       # photo | statue | talking avatar in the browser
 ```
 
 ## Backends and licenses
@@ -109,6 +109,20 @@ node run.mjs ../../out/selfie/avatar.glb shot.png    # prints {"ok": true, ...}:
 
 Known limits: lighting baked into the photo stays in the texture (bright photos look washed out under
 TalkingHead's lights); the arms are part of the clothes and do not follow hand gestures.
+
+## Viewer
+
+```bash
+photo2avatar view out/selfie       # http://127.0.0.1:8765/ opens in the default browser
+```
+
+![Viewer](examples/viewer.jpg)
+
+The photo, the statue on a turntable and the avatar side by side. Type a sentence, pick English or
+Turkish and press *Speak*: the browser's own speech synthesis talks (if a voice for that language is
+installed) while TalkingHead moves the lips from estimated word timings, or pick an audio file and the
+lips follow the typed text over its length. The page loads three.js and TalkingHead from jsDelivr; the
+server only hands out the three files it shows.
 
 ## Install
 

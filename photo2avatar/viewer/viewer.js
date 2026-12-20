@@ -1,0 +1,144 @@
+// photo2avatar viewer: photo | statue | talking avatar. Served by `photo2avatar view`.
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { TalkingHead } from "talkinghead";
+
+const $ = id => document.getElementById(id);
+const SAMPLE = {
+  en: "Hello! I was made from a single photo. Now I can talk and blink.",
+  tr: "Merhaba! Tek bir fotoğraftan yapıldım. Artık konuşabiliyor ve göz kırpabiliyorum.",
+};
+const state = window.viewer = { ready: false, speaking: false, errors: [] };
+
+const info = await (await fetch("info.json")).json();
+$("name").textContent = info.name;
+$("facts").textContent = info.facts.join(" · ");
+document.title = `photo2avatar · ${info.name}`;
+if (info.photo) $("photo").src = info.photo;
+$("text").value = SAMPLE.en;
+$("lang").addEventListener("change", () => {
+  const other = Object.values(SAMPLE).includes($("text").value);
+  if (other) $("text").value = SAMPLE[$("lang").value];
+});
+
+// --- statue: a plain turntable --------------------------------------------------------------------------
+function statueView(el, url) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  el.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 2.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(1, 2, 2);
+  scene.add(sun);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 50);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 1.5;
+  controls.enableDamping = true;
+  const resize = () => {
+    const w = el.clientWidth, h = el.clientHeight;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+  new ResizeObserver(resize).observe(el);
+  resize();
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  loader.load(url, gltf => {
+    const obj = gltf.scene;
+    scene.add(obj);
+    const box = new THREE.Box3().setFromObject(obj);
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    controls.target.copy(c);
+    camera.position.set(c.x, c.y + size.y * 0.05, c.z + size.y * 2.1);
+    controls.update();
+  });
+  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+}
+if (info.statue) statueView($("statue"), info.statue);
+else $("statue").innerHTML = '<p class="status">no statue</p>';
+
+// --- avatar ---------------------------------------------------------------------------------------------
+const head = new TalkingHead($("avatar"), {
+  ttsEndpoint: "none", lipsyncModules: ["en", "tr"], cameraView: "head", avatarMood: "neutral" });
+try {
+  await head.showAvatar({ url: info.avatar, body: "M", lipsyncLang: "en", avatarMood: "neutral" },
+                        ev => { if (ev.lengthComputable) $("status").textContent = `loading ${Math.round(100 * ev.loaded / ev.total)}%`; });
+  $("status").remove();
+  for (let i = 0; i < 100 && !(head.lipsync?.en && head.lipsync?.tr); i++) await new Promise(r => setTimeout(r, 100));
+  state.ready = true;
+} catch (e) {
+  $("status").textContent = `could not load the avatar: ${e.message}`;
+  state.errors.push(String(e));
+}
+$("view").addEventListener("change", () => head.setView($("view").value));
+
+// Word timings: syllables (vowel groups) at a speaking pace, stretched to the audio when its length is known.
+function timings(text, lang, totalMs = null) {
+  const words = text.replace(/[^\p{L}\p{N}'\s-]/gu, " ").split(/\s+/).filter(Boolean);
+  const vowels = lang === "tr" ? /[aeıioöuüâîû]+/giu : /[aeiouy]+/giu;
+  const syl = words.map(w => Math.max(1, (w.match(vowels) || []).length));
+  const perSyl = 210, gap = 60;
+  let t = 0;
+  const wtimes = [], wdurations = [];
+  syl.forEach(s => { wtimes.push(t); wdurations.push(s * perSyl); t += s * perSyl + gap; });
+  if (totalMs && t > 0) {
+    const k = (totalMs * 0.97) / t;
+    for (let i = 0; i < words.length; i++) { wtimes[i] *= k; wdurations[i] *= k; }
+    t = totalMs;
+  }
+  return { words, wtimes, wdurations, total: t };
+}
+
+function pickVoice(lang) {
+  const voices = speechSynthesis.getVoices();
+  const want = lang === "tr" ? "tr" : "en";
+  return voices.find(v => v.lang.toLowerCase().startsWith(want) && v.localService)
+      || voices.find(v => v.lang.toLowerCase().startsWith(want)) || null;
+}
+
+function silent(ms) {
+  const sr = head.audioCtx.sampleRate;
+  return head.audioCtx.createBuffer(1, Math.max(1, Math.ceil(sr * (ms / 1000 + 0.3))), sr);
+}
+
+async function speak(text, lang, audio = null) {
+  if (!state.ready || !text.trim()) return;
+  head.audioCtx.resume?.();
+  const t = timings(text, lang, audio ? audio.duration * 1000 : null);
+  const job = { audio: audio || silent(t.total), words: t.words, wtimes: t.wtimes, wdurations: t.wdurations };
+  state.speaking = true;
+  setTimeout(() => { state.speaking = false; }, t.total + 500);
+  if (audio || !("speechSynthesis" in window)) {
+    head.speakAudio(job, { lipsyncLang: lang });
+    $("hint").textContent = audio ? "" : "no speech synthesis in this browser: lips only";
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang === "tr" ? "tr-TR" : "en-US";
+  const voice = pickVoice(lang);
+  if (voice) u.voice = voice;
+  $("hint").textContent = voice ? `voice: ${voice.name} (browser)` : `no ${u.lang} voice installed: lips only`;
+  let started = false;
+  const go = () => { if (!started) { started = true; head.speakAudio(job, { lipsyncLang: lang }); } };
+  u.onstart = go;
+  setTimeout(go, 400);                     // some browsers never fire onstart without a voice
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+$("talk").addEventListener("submit", ev => { ev.preventDefault(); speak($("text").value, $("lang").value); });
+$("audio").addEventListener("change", async ev => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  try {
+    const buf = await head.audioCtx.decodeAudioData(await f.arrayBuffer());
+    $("hint").textContent = `${f.name}: lips follow the text above, spread over ${buf.duration.toFixed(1)} s`;
+    speak($("text").value, $("lang").value, buf);
+  } catch (e) { $("hint").textContent = `could not read ${f.name}: ${e.message}`; }
+  ev.target.value = "";
+});
+state.speak = speak;

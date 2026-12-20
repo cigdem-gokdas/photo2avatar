@@ -14,6 +14,7 @@ doğrudan konuşan bir GLB.
 photo2avatar doctor           # GPU, CUDA, Blender, MPFB, disk ve RAM kontrolü
 photo2avatar prep selfie.jpg  # kişiyi ayır, nesneleri maskele, gözleri hizala, kare kırp
 photo2avatar build selfie.jpg # -> out/selfie/avatar.glb (~3 MB, iskeletli, 52 ARKit + 15 viseme)
+photo2avatar view out/selfie  # fotoğraf, heykel ve konuşan avatar tarayıcıda (Türkçe / İngilizce)
 ```
 
 ## Arka uçlar ve lisanslar

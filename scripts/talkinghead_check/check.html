@@ -15,8 +15,8 @@ const q = new URLSearchParams(location.search);
 const result = window.result = { errors: [], done: false };
 try {
   const head = new TalkingHead(document.getElementById("avatar"), {
-    ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: q.get("view") || "upper" });
-  await head.showAvatar({ url: q.get("glb"), body: "F", lipsyncLang: "en", avatarMood: "neutral" });
+    ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: q.get("view") || "head" });
+  await head.showAvatar({ url: q.get("glb"), body: "M", lipsyncLang: "en", avatarMood: "neutral" });
   for (let i = 0; i < 100 && !head.lipsync?.en; i++) await new Promise(r => setTimeout(r, 100));  // module loads async
   const meshes = [];
   head.armature.traverse(o => { if (o.morphTargetDictionary) meshes.push(o); });

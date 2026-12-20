@@ -117,7 +117,22 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 
 def cmd_view(args: argparse.Namespace) -> int:
-    return _not_yet("view")
+    import time
+
+    from .view import serve, url_of
+
+    try:
+        httpd = serve(args.folder, port=args.port, open_browser=not args.no_browser)
+    except (FileNotFoundError, OSError) as e:
+        print(f"photo2avatar view: {e}", file=sys.stderr)
+        return 1
+    print(f"viewer: {url_of(httpd)}   (Ctrl+C to stop)")
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        httpd.shutdown()
+    return 0
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -161,6 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("view", help="open the local web viewer for a built avatar")
     v.add_argument("folder", help="a build output folder, e.g. out/selfie")
     v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--no-browser", action="store_true", help="only print the address")
     v.set_defaults(func=cmd_view)
 
     d = sub.add_parser("doctor", help="check GPU, CUDA, Blender, disk and other requirements")
