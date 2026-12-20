@@ -2,6 +2,14 @@
 
 **Tek bir fotoğraftan iskeletli, yüz ifadeleri olan ve konuşabilen 3B avatar.**
 
+[![CI](https://github.com/cigdem-gokdas/photo2avatar/actions/workflows/ci.yml/badge.svg)](https://github.com/cigdem-gokdas/photo2avatar/actions/workflows/ci.yml)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/cigdem-gokdas/photo2avatar/blob/main/notebooks/colab.ipynb)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+![TalkingHead'de konuşan üç avatar](examples/talking.gif)
+
+![Fotoğraf ve avatar yan yana](examples/before_after.jpg)
+
 > Durum: geliştirme aşamasında. `build` tek fotoğraftan TalkingHead'de konuşan ve göz kırpan bir GLB
 > üretiyor, `view` onu Türkçe ya da İngilizce konuşturuyor; bir Claude Code eklentisi ikisini de yönetiyor.
 

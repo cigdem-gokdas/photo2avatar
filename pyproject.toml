@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "photo2avatar"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "One photo in, a rigged, talking 3D avatar out (Mixamo skeleton, 52 ARKit blendshapes, Oculus visemes)."
 readme = "README.md"
 license = "MIT"

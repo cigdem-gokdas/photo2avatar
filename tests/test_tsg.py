@@ -1,9 +1,9 @@
 import math
 
 import pytest
-import torch
 
-from photo2avatar.backends.tsg import model as M
+torch = pytest.importorskip("torch")
+M = pytest.importorskip("photo2avatar.backends.tsg.model")
 
 
 def test_timestep_features_sin_then_cos():

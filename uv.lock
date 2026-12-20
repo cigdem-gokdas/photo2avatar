@@ -2296,7 +2296,7 @@ wheels = [
 
 [[package]]
 name = "photo2avatar"
-version = "0.1.0.dev0"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "embreex", marker = "platform_machine == 'x86_64'" },

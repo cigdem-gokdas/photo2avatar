@@ -2,6 +2,16 @@
 
 **One photo in, a rigged, talking 3D avatar out.**
 
+[![CI](https://github.com/cigdem-gokdas/photo2avatar/actions/workflows/ci.yml/badge.svg)](https://github.com/cigdem-gokdas/photo2avatar/actions/workflows/ci.yml)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/cigdem-gokdas/photo2avatar/blob/main/notebooks/colab.ipynb)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+![Three avatars talking in TalkingHead](examples/talking.gif)
+
+![Photo and avatar side by side](examples/before_after.jpg)
+
+*Synthetic input photos (left of each pair) and the avatars built from them, talking in TalkingHead.*
+
 > Status: early development. `build` goes from one photo to a GLB that talks and blinks in TalkingHead,
 > `view` shows it talking in Turkish or English, and a Claude Code plugin drives both.
 
@@ -13,9 +23,15 @@ no facial expressions, no way to speak. photo2avatar turns that statue into an a
 - a GLB that loads straight into [TalkingHead](https://github.com/met4citizen/TalkingHead) and speaks with lip sync
 
 ```bash
-photo2avatar build selfie.jpg      # -> out/selfie/avatar.glb (~3 MB)
-photo2avatar view out/selfie       # photo | statue | talking avatar in the browser
+git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
+uv sync --extra triposg            # Linux + NVIDIA GPU (8 GB); see Install
+uv run photo2avatar doctor         # what is missing and how to fix it
+uv run photo2avatar build selfie.jpg   # -> out/selfie/avatar.glb (~3 MB), about 3 minutes
+uv run photo2avatar view out/selfie    # photo | statue | talking avatar in the browser
 ```
+
+No GPU? [Colab](#no-big-gpu) or `--where hf`. In Claude Code: `/plugin install photo2avatar --marketplace
+cigdem-gokdas/photo2avatar`.
 
 ## Backends and licenses
 

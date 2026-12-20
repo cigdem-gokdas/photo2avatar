@@ -174,3 +174,15 @@
 - Tested through a real stdio MCP client: tool listing, `check_setup` (parsed doctor report),
   `install` into an empty data folder (clone + `uv sync`), a full `build_avatar` (199 s), `preview_avatar`
   serving the page, and the viewer stopping when the session closed.
+
+## Milestone 9: release preparation
+
+- README opens with a GIF of the three examples talking and a photo/avatar comparison, badges (CI, Colab,
+  license) and a five-line quick start. CONTRIBUTING, issue forms (bug report asks for `doctor --json` and
+  the log, and for consent before attaching a photo of a person), PR template, CHANGELOG, version 0.1.0.
+- CI (GitHub Actions): CPU-only install without torch; GPU tests skip themselves. Simulated locally in a
+  clean worktree and environment: 53 passed, 3 skipped.
+- The GIF: headless Chromium renders a frame in ~250 ms with SwiftShader, so real-time capture gave 3-4
+  fps. Playwright's fake clock drives `requestAnimationFrame`, so pausing the page clock and advancing it
+  80 ms per screenshot records TalkingHead at a true 12.5 fps however slow the renderer is.
+- Not done here, waiting for the owner: the `v0.1.0` tag and GitHub release, and a Hugging Face Space.
