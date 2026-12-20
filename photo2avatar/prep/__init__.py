@@ -1,0 +1,152 @@
+"""Photo preparation: find the face, cut the person out, level the eyes, crop to a centred square.
+
+Outputs in `out_dir`:
+  person.png    RGBA, OUT_SIZE², the backends' input
+  parts.png     person-part labels in the same frame (see face.PARTS)
+  face.json     landmarks in the output frame, head pose, the source->output transform, warnings
+  preview.jpg   original | result | parts + landmarks
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageOps
+
+from . import geometry
+from .face import FACE_OVAL, PARTS, detect_face, part_labels
+from .mask import isolate_person
+from .matting import matte
+
+OUT_SIZE = 1024
+FILL = 0.9                       # the person's longer side covers this share of the square
+MAX_INPUT_SIDE = 2048
+MIN_FACE_PX = 120                # in the input photo
+MAX_YAW, MAX_PITCH = 20.0, 20.0  # degrees
+
+
+class PrepError(RuntimeError):
+    pass
+
+
+@dataclass
+class PrepResult:
+    out_dir: str
+    roll_deg: float
+    yaw_deg: float
+    pitch_deg: float
+    face_px: float
+    removed_fraction: float
+    warnings: list[str] = field(default_factory=list)
+
+
+def load_image(path: str | Path, max_side: int = MAX_INPUT_SIDE) -> Image.Image:
+    img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    if max(img.size) > max_side:
+        k = max_side / max(img.size)
+        img = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)
+    return img
+
+
+def _warp(arr_img: Image.Image, M: np.ndarray, size: int, resample) -> Image.Image:
+    return arr_img.transform((size, size), Image.AFFINE, geometry.pil_coeffs(M), resample=resample)
+
+
+def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) -> PrepResult:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    img = load_image(image)
+    warnings: list[str] = []
+
+    face = detect_face(img)
+    if face is None:
+        raise PrepError("no face found: use a photo where one face is clearly visible")
+    if face.n_faces > 1:
+        warnings.append(f"{face.n_faces} faces found; using the largest")
+    if face.width < MIN_FACE_PX:
+        warnings.append(f"face is small ({face.width:.0f} px wide); a closer or sharper photo gives better detail")
+    yaw, pitch, _ = geometry.angles_from_matrix(face.pose)
+    if abs(yaw) > MAX_YAW or abs(pitch) > MAX_PITCH:
+        warnings.append(f"head is turned (yaw {yaw:.0f}°, pitch {pitch:.0f}°); a frontal photo works best")
+
+    labels = part_labels(img)
+    m = isolate_person(matte(img), labels, face.box, margin_px=max(img.size) / 128)
+    if not m.person_found:
+        warnings.append("person segmentation failed; kept the whole matte")
+    oval = face.landmarks[FACE_OVAL, :2].round().astype(int)
+    oval[:, 0] = oval[:, 0].clip(0, img.width - 1)
+    oval[:, 1] = oval[:, 1].clip(0, img.height - 1)
+    if (m.alpha[oval[:, 1], oval[:, 0]] < 0.5).mean() > 0.15:
+        warnings.append("part of the face outline is hidden or cut off (hand, object, image edge?)")
+
+    # level the eyes, then a centred square around the person
+    eye_l, eye_r = face.eyes_image_order()
+    roll = geometry.eye_roll(eye_l, eye_r)
+    R = geometry.rotation_about(face.center, -roll)
+    ys, xs = np.nonzero(m.alpha > 0.5)
+    if len(xs) == 0:
+        raise PrepError("could not separate the person from the background")
+    step = max(1, len(xs) // 200000)
+    p = geometry.apply(R, np.c_[xs[::step], ys[::step]])
+    bbox = (*p.min(0), *p.max(0))
+    M = geometry.crop_matrix(*geometry.square_crop(bbox, FILL), out_size) @ R
+
+    rgb = _warp(img, M, out_size, Image.BICUBIC)
+    a = _warp(Image.fromarray(m.alpha, "F"), M, out_size, Image.BILINEAR)
+    a8 = Image.fromarray((np.asarray(a).clip(0, 1) * 255 + 0.5).astype(np.uint8), "L")
+    person = rgb.copy()
+    person.putalpha(a8)
+    person.save(out / "person.png")
+    lab = _warp(Image.fromarray(labels), M, out_size, Image.NEAREST)
+    lab = Image.fromarray(np.where(np.asarray(a8) > 0, np.asarray(lab), 0).astype(np.uint8), "L")
+    lab.save(out / "parts.png")
+
+    lm = face.landmarks.copy()
+    k = math.sqrt(abs(np.linalg.det(M[:2, :2])))
+    lm[:, :2] = geometry.apply(M, lm)
+    lm[:, 2] *= k
+    res = PrepResult(str(out), math.degrees(roll), yaw, pitch, face.width, m.removed_fraction, warnings)
+    meta = {
+        "source": str(Path(image).name), "source_size": list(img.size), "size": out_size,
+        "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, **asdict(res),
+    }
+    meta.pop("out_dir")
+    (out / "face.json").write_text(json.dumps(meta, indent=1))
+    preview(img, person, lab, lm).save(out / "preview.jpg", quality=88)
+    return res
+
+
+PART_COLORS = {1: (120, 60, 20), 2: (240, 170, 140), 3: (255, 210, 120), 4: (70, 110, 220), 5: (200, 60, 200)}
+
+
+def checker(size: tuple[int, int], cell: int = 16) -> Image.Image:
+    y, x = np.indices((size[1], size[0]))
+    c = np.where(((x // cell) + (y // cell)) % 2 == 0, 225, 190).astype(np.uint8)
+    return Image.fromarray(np.dstack([c, c, c]), "RGB")
+
+
+def preview(src: Image.Image, person: Image.Image, lab: Image.Image, lm: np.ndarray, h: int = 512) -> Image.Image:
+    a = src.resize((round(src.width * h / src.height), h), Image.LANCZOS)
+    b = checker(person.size)
+    b.paste(person, (0, 0), person)
+    c = Image.new("RGB", person.size, (128, 128, 128))
+    c.paste(person, (0, 0), person)
+    L = np.asarray(lab)
+    tint = np.zeros((*L.shape, 3), np.uint8)
+    for k, col in PART_COLORS.items():
+        tint[L == k] = col
+    c = Image.blend(c, Image.fromarray(tint), 0.45)
+    d = ImageDraw.Draw(c)
+    for x, y in lm[::3, :2]:
+        d.point((float(x), float(y)), fill=(0, 255, 0))
+    for x, y in lm[FACE_OVAL + [FACE_OVAL[0]], :2]:
+        d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=(0, 255, 0))
+    b, c = (im.resize((h, h), Image.LANCZOS) for im in (b, c))
+    sheet = Image.new("RGB", (a.width + 2 * h + 16, h), (255, 255, 255))
+    for x, im in ((0, a), (a.width + 8, b), (a.width + h + 16, c)):
+        sheet.paste(im, (x, 0))
+    return sheet

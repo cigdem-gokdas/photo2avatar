@@ -162,6 +162,36 @@ def check_torch() -> Check:
     return Check("PyTorch", OK, f"{torch.__version__}, CUDA {torch.version.cuda}")
 
 
+def check_onnx_gpu() -> Check:
+    if importlib.util.find_spec("onnxruntime") is None:
+        return Check("ONNX Runtime", FAIL, "not installed", "Reinstall photo2avatar.")
+    import onnxruntime as ort
+
+    if hasattr(ort, "preload_dlls"):
+        try:
+            ort.preload_dlls()
+        except Exception:
+            pass
+    if "CUDAExecutionProvider" in ort.get_available_providers():
+        return Check("ONNX Runtime", OK, f"{ort.__version__}, CUDA")
+    return Check("ONNX Runtime", WARN, f"{ort.__version__}, CPU only",
+                 "Background removal runs on the CPU: slow, and it needs about 8 GB of RAM.")
+
+
+def check_gles() -> Check:
+    """MediaPipe's native library links libGLESv2 even when it runs on the CPU."""
+    if not sys.platform.startswith("linux"):
+        return Check("GLES library", OK, "not needed on this OS")
+    import ctypes
+
+    try:
+        ctypes.CDLL("libGLESv2.so.2")
+    except OSError:
+        return Check("GLES library", FAIL, "libGLESv2.so.2 missing (MediaPipe needs it)",
+                     "Debian/Ubuntu: sudo apt-get install libgles2 libegl1")
+    return Check("GLES library", OK, "libGLESv2.so.2")
+
+
 def find_blender() -> str | None:
     """PHOTO2AVATAR_BLENDER, then PATH, then the usual install folders."""
     if env := os.environ.get("PHOTO2AVATAR_BLENDER"):
@@ -284,7 +314,8 @@ def run_checks(runner: Runner = run) -> list[Check]:
     gpu, vram = check_gpu(runner)
     blender, bver = check_blender(runner)
     return [
-        check_python(), gpu, check_backends(vram), check_cuda_toolkit(runner), check_torch(),
+        check_python(), gpu, check_backends(vram), check_cuda_toolkit(runner), check_torch(), check_onnx_gpu(),
+        check_gles(),
         blender, check_mpfb(bver), check_node(runner), check_ffmpeg(runner), check_disk(), check_ram(),
     ]
 

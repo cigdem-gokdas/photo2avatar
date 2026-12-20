@@ -9,8 +9,8 @@ dist/
 .ruff_cache/
 
 # outputs, inputs, model weights (downloaded on first run)
-out/
-inputs/
+/out/
+/inputs/
 weights/
 checkpoints/
 *.ckpt
