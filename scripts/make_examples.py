@@ -39,6 +39,10 @@ FULL_BODY = [
     ("deren", {"gender": 0.0, "age": 0.5, "weight": 0.45, "race": {"caucasian": 0.1, "asian": 0.8, "african": 0.1}},
      "young_asian_female", "bob02.mhclo", "eyebrow010.mhclo",
      ["female_casualsuit02.mhclo", "shoes05.mhclo"], -3, 0.3, (0.50, 0.56, 0.50)),
+    # the hard case: arms against the body, long hair, an elegant suit
+    ("selin", {"gender": 0.0, "age": 0.5, "weight": 0.55, "race": {"caucasian": 0.5, "asian": 0.2, "african": 0.3}},
+     "young_caucasian_female", "long01.mhclo", "eyebrow010.mhclo",
+     ["female_elegantsuit01.mhclo", "shoes03.mhclo"], 2, -0.15, (0.70, 0.64, 0.66)),
 ]
 
 

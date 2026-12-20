@@ -207,3 +207,20 @@
   behind while the hips moved); compression now runs with `--weld false` (size unchanged, 3.1 MB).
 - TalkingHead puts the hips at 1.0 m in its standing poses; a 1.59 m avatar floated 24 cm. The viewer scales
   the poses' hip height to the avatar's.
+
+## Full body: hands, skin colour, feet, checks
+
+- Skin was pale in TalkingHead (its lights wash colour out): the texture now gets a 1.6 chroma gain in linear
+  light, brightness kept. The mouth colour is darker, the iris colour is sampled only inside the visible eye
+  opening, and the face texture is taken from the full-resolution photo when there is one (`prep/source.jpg`).
+- Feet keep the template's shape, turned to the photo's heading, with the ankle at the template's height.
+- Hands: the image-to-3D hands are cut away and the template's hands (MPFB, CC0) put on the hand bones,
+  with a wrist stub that overlaps the cut. Their colour comes from the statue's own texture on bare forearms,
+  else from the photo's skin. A hand-on-skirt photo (`examples/inputs/selin.jpg`) was the test: before, the
+  re-pose pulled the skirt out with the hands; heat weights reach through any contact, so arm weights are now
+  held inside a capsule per arm bone, the photo's hands are masked out of the texture, and faces stretched
+  2.5 times by the re-pose are cut and the holes closed.
+- `prep` warns when an arm touches the body (no background between wrist or elbow and the hips' middle).
+- Checks: `scripts/talkinghead_check --full` (skin stretch, feet on the floor, hands attached, per gesture)
+  and `scripts/threejs_check` (plain three.js, no TalkingHead) pass on all four full-body examples and the
+  busts. The viewer now rebuilds TalkingHead's base poses after scaling the hips, or the scaling had no effect.

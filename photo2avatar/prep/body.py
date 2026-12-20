@@ -41,9 +41,31 @@ def detect_pose(img: Image.Image) -> dict | None:
             for k, i in POSE.items()}
 
 
-def pose_warnings(pose: dict) -> list[str]:
+def arms_touching(pose: dict, alpha: np.ndarray) -> list[str]:
+    """Sides whose arm touches the body: no background between the wrist (and the elbow) and the hips' middle,
+    along the row through the joint. The image-to-3D shape then fuses arm and body there."""
+    out = []
+    H, W = alpha.shape
+    mid = (pose["left_hip"][0] + pose["right_hip"][0]) / 2
+    for side in ("left", "right"):
+        for joint in ("wrist", "elbow"):
+            x, y, vis = pose[f"{side}_{joint}"]
+            if vis < 0.5 or not (0 <= y < H):
+                continue
+            xs = np.arange(int(min(x, mid)), int(max(x, mid)) + 1).clip(0, W - 1)
+            if len(xs) > 3 and (alpha[int(y), xs] > 0.5).all():
+                out.append(side)
+                break
+    return out
+
+
+def pose_warnings(pose: dict, alpha: np.ndarray | None = None) -> list[str]:
     """Photo poses that make a poor skeleton: hidden joints, arms against the body, raised arms."""
     out = []
+    if alpha is not None:
+        for side in arms_touching(pose, alpha):
+            out.append(f"the {side} arm touches the body in the photo; arms a little away from the sides give "
+                       "cleaner arms (where they touch, arm and body are one surface)")
     low = [k for k, v in pose.items() if v[2] < 0.5 and k != "nose"]
     if low:
         out.append("some joints are hidden or outside the photo (" + ", ".join(sorted(low)[:4]) + "); "
@@ -52,7 +74,7 @@ def pose_warnings(pose: dict) -> list[str]:
     shoulders = np.linalg.norm(P["left_shoulder"] - P["right_shoulder"])
     for side in ("left", "right"):
         hip, wrist = P[f"{side}_hip"], P[f"{side}_wrist"]
-        if abs(wrist[0] - hip[0]) < 0.12 * shoulders and wrist[1] > P[f"{side}_shoulder"][1]:
+        if alpha is None and abs(wrist[0] - hip[0]) < 0.12 * shoulders and wrist[1] > P[f"{side}_shoulder"][1]:
             out.append(f"the {side} arm touches the body; arms a little away from the sides give cleaner arms")
         if wrist[1] < P[f"{side}_shoulder"][1]:
             out.append(f"the {side} arm is raised; arms down and slightly out work best")

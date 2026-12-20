@@ -39,8 +39,10 @@ def _nearest_depth(mesh: trimesh.Trimesh, xy: np.ndarray, r: float = 0.03) -> fl
     return float(mesh.vertices[near, 2].mean())
 
 
-def joints_3d(mesh: trimesh.Trimesh, pose: dict, proj: Projection) -> dict[str, np.ndarray]:
-    """{"left_elbow": (x, y, z), ...} in the statue's frame (glTF, metres) for the visible limb joints."""
+def joints_3d(mesh: trimesh.Trimesh, pose: dict, proj: Projection,
+              ankle_height: float = 0.08) -> dict[str, np.ndarray]:
+    """{"left_elbow": (x, y, z), ...} in the statue's frame (glTF, metres) for the visible limb joints;
+    ankle_height: the template's, scaled (ankles sit inside the foot, the photo cannot say where)."""
     out = {}
     for side in ("left", "right"):
         for j in LIMB_JOINTS:
@@ -51,11 +53,11 @@ def joints_3d(mesh: trimesh.Trimesh, pose: dict, proj: Projection) -> dict[str, 
             mode = "torso" if j in ("shoulder", "hip") else "limb"
             z = _section_depth(mesh, xy, mode)
             out[k] = np.array([xy[0], xy[1], _nearest_depth(mesh, xy) if z is None else z])
-    fix_feet(mesh, out)
+    fix_feet(mesh, out, ankle_height)
     return out
 
 
-def fix_feet(mesh: trimesh.Trimesh, J: dict[str, np.ndarray]) -> None:
+def fix_feet(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], ankle_height: float = 0.08) -> None:
     """Toes and heels from the statue, not the photo: a camera above the feet puts the toes too low and their
     depth is a guess. Toe tip = the foremost point of the foot near the floor, heel = the rearmost."""
     V = mesh.vertices
@@ -70,7 +72,7 @@ def fix_feet(mesh: trimesh.Trimesh, J: dict[str, np.ndarray]) -> None:
         toe, heel = foot[foot[:, 2].argmax()], foot[foot[:, 2].argmin()]
         J[f"{side}_foot_index"] = np.array([toe[0], floor + 0.02, toe[2] - 0.015])
         J[f"{side}_heel"] = np.array([heel[0], floor + 0.02, heel[2] + 0.015])
-        J[f"{side}_ankle"] = np.array([an[0], max(an[1], floor + 0.06), heel[2] + 0.05])
+        J[f"{side}_ankle"] = np.array([an[0], floor + ankle_height, heel[2] + 0.05])
 
 
 def _rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -133,13 +135,18 @@ def place_limbs(names: list[str], parents: dict[str, str], heads: np.ndarray, ta
             set_bone(f"{Side}UpLeg", hp, kn)
             set_bone(f"{Side}Leg", kn, an)
             if ft is not None:
-                # the ball of the foot: three quarters of the way from the ankle to the toes, at toe height
-                ball = an + 0.75 * (ft - an)
-                ball[1] = min(ball[1], an[1])
-                set_bone(f"{Side}Foot", an, ball)
-                set_bone(f"{Side}ToeBase", ball, ft)
-                te = idx[f"{Side}Toe_End"]
-                heads[te], tails[te] = ft, ft + (ft - ball) * 0.5
+                # the template's foot (its slope and length, which TalkingHead's foot rotations assume) turned
+                # to the photo's heading; a foot shaped from the photo pointed its toes down once re-posed
+                f_ = idx[f"{Side}Foot"]
+                fwd = ft - an
+                ang = np.arctan2(fwd[0], fwd[2]) - np.arctan2(*(tpl_tails[f_] - tpl_heads[f_])[[0, 2]])
+                c, sn = np.cos(ang), np.sin(ang)
+                Ry = np.array([[c, 0, sn], [0, 1, 0], [-sn, 0, c]])
+                set_bone(f"{Side}Foot", an, an + s * Ry @ (tpl_tails[f_] - tpl_heads[f_]))
+                toe = idx[f"{Side}ToeBase"]
+                ball = tails[f_].copy()
+                set_bone(f"{Side}ToeBase", ball, ball + s * Ry @ (tpl_tails[toe] - tpl_heads[toe]))
+                move_subtree(f"{Side}ToeBase", Ry, tpl_heads[toe], ball)
     # Hips between the hip joints; the buttocks follow it
     if "left_hip" in J and "right_hip" in J:
         i = idx["Hips"]

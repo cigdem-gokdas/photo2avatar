@@ -1,0 +1,7 @@
+{
+  "name": "photo2avatar-threejs-check",
+  "private": true,
+  "type": "module",
+  "description": "Headless check that a photo2avatar GLB loads, lip-syncs and blinks with plain three.js (skeleton, morphs, skinning)",
+  "dependencies": { "playwright": "^1.57.0" }
+}

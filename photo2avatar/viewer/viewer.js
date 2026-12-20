@@ -72,6 +72,9 @@ if (full && info.hips_y) {
     const hp = p.props?.["Hips.position"];
     if (hp) p.props["Hips.position"] = { ...hp, y: hp.y * info.hips_y };
   }
+  // the constructor already built the current pose from the unscaled templates
+  head.poseBase = head.poseFactory(head.poseCurrentTemplate);
+  head.poseTarget = head.poseFactory(head.poseCurrentTemplate);
 }
 try {
   await head.showAvatar({ url: info.avatar, body: "M", lipsyncLang: "en", avatarMood: "neutral" },

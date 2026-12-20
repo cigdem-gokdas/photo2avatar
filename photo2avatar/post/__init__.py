@@ -20,7 +20,7 @@ from PIL import Image
 from .. import blender
 from .align import FaceWarp, fit_projection, landmarks_3d
 from .clean import clean
-from .texture import make_texture, save_png
+from .texture import make_texture, mask_hands, save_png
 
 BROWS = [105, 334, 66, 296]          # MediaPipe face mesh: upper brow points
 
@@ -71,8 +71,9 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
     low = trimesh.load(work / "uv.glb", force="mesh", process=False)
     brow_y = float(np.nanmean(lm[BROWS, 1])) if np.isfinite(lm[BROWS, 1]).any() else None
+    tex_rgba = mask_hands(rgba, face_meta["pose"]) if full and face_meta.get("pose") else rgba
     albedo, stats = make_texture(low, c.mesh, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
-                                 rgba, photo_map, parts=parts, hair_above_y=brow_y)
+                                 tex_rgba, photo_map, parts=parts, hair_above_y=brow_y)
     save_png(albedo, out / "albedo.png")
     low.visual = trimesh.visual.TextureVisuals(
         uv=low.visual.uv,

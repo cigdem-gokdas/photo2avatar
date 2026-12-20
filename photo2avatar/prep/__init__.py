@@ -3,6 +3,7 @@
 Outputs in `out_dir`:
   person.png    RGBA, OUT_SIZE², the backends' input
   parts.png     person-part labels in the same frame (see face.PARTS)
+  source.jpg    the photo itself (upright, at most SOURCE_SIDE): the face texture's colour source
   face.json     landmarks in the output frame, head pose, the source->output transform, warnings
   preview.jpg   original | result | parts + landmarks
 """
@@ -25,6 +26,7 @@ from .matting import matte
 OUT_SIZE = 1024
 FILL = 0.9                       # the person's longer side covers this share of the square
 MAX_INPUT_SIDE = 2048
+SOURCE_SIDE = 4096               # the face texture reads colour from the photo at up to this size
 MIN_FACE_PX = 120                # in the input photo
 MAX_YAW, MAX_PITCH = 20.0, 20.0  # degrees
 FULL_BODY_FACES = 5.5            # person taller than this many face heights: a full-body shot
@@ -122,6 +124,9 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     face_h = float(np.ptp(face.landmarks[FACE_OVAL, 1]))
     framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
 
+    source = load_image(image, max_side=SOURCE_SIDE) if max(img.size) >= MAX_INPUT_SIDE else img
+    source.save(out / "source.jpg", quality=95)
+
     lm = face.landmarks.copy()
     k = math.sqrt(abs(np.linalg.det(M[:2, :2])))
     lm[:, :2] = geometry.apply(M, lm)
@@ -134,12 +139,12 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
         if pose is None:
             warnings.append("no body pose found; the avatar gets a bust rig")
         else:
-            warnings += pose_warnings(pose)
+            warnings += pose_warnings(pose, np.asarray(a8, np.float32) / 255)
     res = PrepResult(str(out), math.degrees(roll), yaw, pitch, face.width, m.removed_fraction, warnings)
     meta = {
         "source": str(Path(image).name), "source_size": list(img.size), "size": out_size,
         "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, "framing": framing,
-        "pose": pose, **asdict(res),
+        "source_scale": source.width / img.width, "pose": pose, **asdict(res),
     }
     meta.pop("out_dir")
     (out / "face.json").write_text(json.dumps(meta, indent=1))

@@ -33,9 +33,10 @@ GPU yok mu? `--where hf` ya da Colab kullanın.
 Baştan ayağa çekilmiş bir fotoğraf (kollar yanlardan biraz açık) tüm vücut avatarı verir: TalkingHead'in
 ayakta duruş pozlarını alır, el kaldırma, başparmak, omuz silkme ve namaste jestlerini oynar. Eklemler
 MediaPipe Pose ile fotoğraftan, derinlikleri heykelin kesitinden bulunur; heykel Blender'ın ısı ağırlıklarıyla
-iskelete bağlanır, kollar ve bacaklar A-pozuna çevrilip dinlenme pozu yapılır. Henüz yok: parmaklar (eller
-tek parça hareket eder), fotoğrafta gövdeye değen kollar, etek ve uzun dökümlü saç. Ayrıntılar İngilizce
-README'de.
+iskelete bağlanır, kollar ve bacaklar A-pozuna çevrilip dinlenme pozu yapılır. Üretilen eller kesilip yerine
+şablonun parmaklı elleri takılır, rengi ön kollardan alınır. Fotoğrafta gövdeye ya da eteğe değen kollar
+uyarı verir; avatar yine çıkar ama değdiği yerde dokuda iz kalabilir. Henüz zayıf: etek ve uzun dökümlü saç
+hareketi. Ayrıntılar İngilizce README'de.
 
 ![Tam boy fotoğraflar ve TalkingHead'deki avatarları](examples/full_body.jpg)
 

@@ -14,10 +14,17 @@ import { TalkingHead } from "talkinghead";
 const q = new URLSearchParams(location.search);
 const result = window.result = { errors: [], done: false };
 try {
+  const full = q.get("full") === "1", hips = parseFloat(q.get("hips") || "1");
   const head = new TalkingHead(document.getElementById("avatar"), {
-    ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: q.get("view") || "head" });
-  await head.showAvatar({ url: q.get("glb"), body: "M", lipsyncLang: "en", avatarMood: "neutral" });
+    ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: q.get("view") || (full ? "full" : "head") });
+  if (full) for (const t of Object.values(head.poseTemplates)) {   // our avatars' hips are not at 1.0 m
+    const p = t.props?.["Hips.position"]; if (p) p.y *= hips; }
+  if (full) {   // the constructor already built poseBase/poseTarget from the unscaled templates
+    head.poseBase = head.poseFactory(head.poseCurrentTemplate);
+    head.poseTarget = head.poseFactory(head.poseCurrentTemplate); }
+  await head.showAvatar({ url: q.get("glb"), body: q.get("body") || "M", lipsyncLang: "en", avatarMood: "neutral" });
   for (let i = 0; i < 100 && !head.lipsync?.en; i++) await new Promise(r => setTimeout(r, 100));  // module loads async
+  window.head = head;
   const meshes = [];
   head.armature.traverse(o => { if (o.morphTargetDictionary) meshes.push(o); });
   const names = new Set(meshes.flatMap(m => Object.keys(m.morphTargetDictionary)));
@@ -26,6 +33,7 @@ try {
   const peak = {};
   const timer = setInterval(() => meshes.forEach(m => Object.entries(m.morphTargetDictionary).forEach(([k, i]) => {
     peak[k] = Math.max(peak[k] ?? 0, m.morphTargetInfluences[i]); })), 20);
+  if (full) { result.speaking = true; result.ready = true; result.done = true; throw 0; }
   const sr = head.audioCtx.sampleRate;
   head.speakAudio({ audio: head.audioCtx.createBuffer(1, sr * 3, sr),
                     words: ["hello", "world", "this", "avatar", "can", "talk"],
@@ -36,6 +44,51 @@ try {
   clearInterval(timer);
   result.visemePeak = Math.max(...Object.entries(peak).filter(([k]) => k.startsWith("viseme_")).map(([, v]) => v));
   result.blinkPeak = Math.min(peak.eyeBlinkLeft ?? 0, peak.eyeBlinkRight ?? 0);
-} catch (e) { result.errors.push(String(e && e.stack || e)); }
+} catch (e) { if (e !== 0) result.errors.push(String(e && e.stack || e)); }
 result.done = true;
+
+// Full-body geometry analysis of the current pose (called from run.mjs).
+window.analyze = () => {
+  const V = head.armature.position.constructor, v = new V(), a = new V(), b = new V();
+  head.scene.updateMatrixWorld(true);
+  const skinned = [];
+  head.armature.traverse(o => { if (o.isSkinnedMesh) skinned.push(o); });
+  let lowest = Infinity, ratios = [], hot = {}, hotN = 0;
+  const world = [];                                   // all skinned vertices in world space
+  for (const m of skinned) {
+    m.skeleton.update();
+    const pos = m.geometry.attributes.position, n = pos.count, idx = m.geometry.index;
+    const sk = new Float32Array(n * 3), rest = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i); rest[i*3] = v.x; rest[i*3+1] = v.y; rest[i*3+2] = v.z; m.applyBoneTransform(i, v);
+      sk[i*3] = v.x; sk[i*3+1] = v.y; sk[i*3+2] = v.z;
+      v.applyMatrix4(m.matrixWorld); world.push(v.x, v.y, v.z); lowest = Math.min(lowest, v.y);
+    }
+    if (!idx) continue;
+    const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight, bones = m.skeleton.bones;
+    const dom = i => { let bi = 0, bw = -1; for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > bw) { bw = sw.getComponent(i, k); bi = si.getComponent(i, k); } return bones[bi]?.name; };
+    const step = Math.max(1, Math.floor(idx.count / 3 / 400000));
+    for (let t = 0; t < idx.count / 3; t += step) for (let e = 0; e < 3; e++) {
+      const i = idx.getX(t*3+e), j = idx.getX(t*3+(e+1)%3);
+      const r0 = Math.hypot(rest[i*3]-rest[j*3], rest[i*3+1]-rest[j*3+1], rest[i*3+2]-rest[j*3+2]);
+      if (r0 < 1e-5) continue;
+      const r1 = Math.hypot(sk[i*3]-sk[j*3], sk[i*3+1]-sk[j*3+1], sk[i*3+2]-sk[j*3+2]);
+      const r = r1 / r0; ratios.push(r);
+      if (r > 2.5) { hotN++; const k = dom(i); hot[k] = (hot[k] || 0) + 1; }
+    }
+  }
+  ratios.sort((x, y) => x - y);
+  const q = p => ratios[Math.min(ratios.length - 1, Math.floor(ratios.length * p))];
+  const near = name => {
+    const bn = head.armature.getObjectByName(name); if (!bn) return null;
+    bn.getWorldPosition(a); let best = Infinity;
+    for (let i = 0; i < world.length; i += 3) best = Math.min(best, Math.hypot(world[i]-a.x, world[i+1]-a.y, world[i+2]-a.z));
+    return +best.toFixed(4);
+  };
+  const toe = name => { const bn = head.armature.getObjectByName(name); if (!bn) return null; bn.getWorldPosition(b); return +b.y.toFixed(4); };
+  const hotspots = Object.entries(hot).sort((x, y) => y[1] - x[1]).slice(0, 4);
+  return { edges: ratios.length, stretchP995: +q(0.995).toFixed(3), stretchMax: +ratios[ratios.length-1].toFixed(2),
+    stretchHotEdges: hotN, hotBones: hotspots, lowest: +lowest.toFixed(4), leftToeY: toe("LeftToeBase"), rightToeY: toe("RightToeBase"),
+    leftHandY: toe("LeftHand"), rightHandY: toe("RightHand"), leftHandDist: near("LeftHand"), rightHandDist: near("RightHand") };
+};
 </script></body></html>

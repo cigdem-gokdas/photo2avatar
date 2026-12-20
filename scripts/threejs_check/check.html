@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<!-- three.js (MIT) from jsDelivr; no TalkingHead involved -->
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js/+esm",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/"}}</script>
+<style>body{margin:0}</style></head><body>
+<script type="module">
+// Plain three.js check of an avatar GLB: Mixamo skeleton, 52 ARKit + 15 Oculus morphs on one face mesh,
+// morphs move vertices, and rotating LeftArm moves skinned vertices. Results land in window.result.
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+
+const BONES = ["Hips","Spine","Spine1","Spine2","Neck","Head","LeftEye","RightEye",
+  "LeftShoulder","LeftArm","LeftForeArm","LeftHand","RightShoulder","RightArm","RightForeArm","RightHand"];
+const LEG_BONES = ["LeftUpLeg","LeftLeg","LeftFoot","LeftToeBase","RightUpLeg","RightLeg","RightFoot","RightToeBase"];
+const ARKIT = ["browDownLeft","browDownRight","browInnerUp","browOuterUpLeft","browOuterUpRight","cheekPuff","cheekSquintLeft",
+  "cheekSquintRight","eyeBlinkLeft","eyeBlinkRight","eyeLookDownLeft","eyeLookDownRight","eyeLookInLeft","eyeLookInRight",
+  "eyeLookOutLeft","eyeLookOutRight","eyeLookUpLeft","eyeLookUpRight","eyeSquintLeft","eyeSquintRight","eyeWideLeft","eyeWideRight",
+  "jawForward","jawLeft","jawOpen","jawRight","mouthClose","mouthDimpleLeft","mouthDimpleRight","mouthFrownLeft","mouthFrownRight",
+  "mouthFunnel","mouthLeft","mouthLowerDownLeft","mouthLowerDownRight","mouthPressLeft","mouthPressRight","mouthPucker","mouthRight",
+  "mouthRollLower","mouthRollUpper","mouthShrugLower","mouthShrugUpper","mouthSmileLeft","mouthSmileRight","mouthStretchLeft",
+  "mouthStretchRight","mouthUpperUpLeft","mouthUpperUpRight","noseSneerLeft","noseSneerRight","tongueOut"];
+const VISEMES = ["viseme_sil","viseme_PP","viseme_FF","viseme_TH","viseme_DD","viseme_kk","viseme_CH","viseme_SS","viseme_nn",
+  "viseme_RR","viseme_aa","viseme_E","viseme_I","viseme_O","viseme_U"];
+
+const result = window.result = { errors: [], done: false };
+try {
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.loadAsync(new URLSearchParams(location.search).get("glb"));
+  const root = gltf.scene;
+  const bones = new Map(), skinned = [], morphMeshes = [];
+  root.traverse(o => {
+    if (o.isBone) bones.set(o.name, o);
+    if (o.isSkinnedMesh) skinned.push(o);
+    if (o.morphTargetDictionary) morphMeshes.push(o);
+  });
+  result.skinnedMeshes = skinned.map(m => m.name);
+  result.skeletonBones = bones.size;
+  result.missingBones = BONES.filter(b => !bones.has(b));
+  result.missingLegBones = LEG_BONES.filter(b => !bones.has(b));
+
+  // face mesh = the mesh with the most morph targets
+  const face = morphMeshes.sort((a, b) => Object.keys(b.morphTargetDictionary).length - Object.keys(a.morphTargetDictionary).length)[0];
+  const dict = face?.morphTargetDictionary ?? {};
+  result.faceMesh = face?.name ?? null;
+  result.missingMorphs = [...ARKIT, ...VISEMES].filter(k => !(k in dict));
+  result.morphCount = Object.keys(dict).length;
+
+  // render
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(500, 700); document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0xdddddd);
+  scene.add(root, new THREE.HemisphereLight(0xffffff, 0x666666, 2.2));
+  const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(1, 2, 3); scene.add(dl);
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  result.height = +size.y.toFixed(3);
+  const cam = new THREE.PerspectiveCamera(30, 500 / 700, 0.05, 50);
+  cam.position.set(mid.x, mid.y, mid.z + Math.max(size.y * 1.9, 1.2)); cam.lookAt(mid);
+
+  const skinnedPositions = () => { const out = []; const v = new THREE.Vector3();
+    for (const m of skinned) { m.skeleton.update(); const p = m.geometry.attributes.position, a = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); m.applyBoneTransform(i, v); a[i*3] = v.x; a[i*3+1] = v.y; a[i*3+2] = v.z; }
+      out.push(a); } return out; };
+  const maxMove = (A, B) => { let mx = 0, moved = 0;
+    A.forEach((a, k) => { for (let i = 0; i < a.length; i += 3) { const d = Math.hypot(a[i]-B[k][i], a[i+1]-B[k][i+1], a[i+2]-B[k][i+2]);
+      if (d > 0.01) moved++; mx = Math.max(mx, d); } }); return { max: +mx.toFixed(4), movedOver1cm: moved }; };
+
+  // morphs: positions (getVertexPosition applies morph targets) before / after
+  if (face) {
+    const v = new THREE.Vector3(), n = face.geometry.attributes.position.count;
+    const snap = () => { const a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { face.getVertexPosition(i, v); a.set([v.x, v.y, v.z], i*3); } return a; };
+    const before = snap();
+    for (const k of ["jawOpen", "eyeBlinkLeft", "viseme_aa"]) if (k in dict) face.morphTargetInfluences[dict[k]] = 1;
+    const after = snap(); let mx = 0, moved = 0;
+    for (let i = 0; i < before.length; i += 3) { const d = Math.hypot(before[i]-after[i], before[i+1]-after[i+1], before[i+2]-after[i+2]); mx = Math.max(mx, d); if (d > 0.0005) moved++; }
+    result.morphMove = { max: +mx.toFixed(4), movedOver0_5mm: moved };
+  }
+
+  // arm: rotate LeftArm 60 degrees about its local X axis
+  const arm = bones.get("LeftArm");
+  if (arm) {
+    const before = skinnedPositions();
+    arm.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 3));
+    root.updateMatrixWorld(true);
+    result.armMove = maxMove(before, skinnedPositions());
+  }
+  renderer.render(scene, cam);
+  result.rendered = true;
+} catch (e) { result.errors.push(String(e && e.stack || e)); }
+result.done = true;
+</script></body></html>

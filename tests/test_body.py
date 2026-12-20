@@ -82,3 +82,39 @@ def test_pose_warnings():
     assert any("raised" in w for w in pose_warnings(raised))
     hidden = dict(good, right_wrist=[25, 100, 0.1])
     assert any("hidden" in w for w in pose_warnings(hidden))
+
+
+def test_arms_touching_and_hand_mask():
+    from photo2avatar.post.texture import mask_hands
+    from photo2avatar.prep.body import arms_touching, pose_warnings
+
+    alpha = np.zeros((200, 200), np.float32)
+    alpha[20:190, 80:120] = 1                     # torso
+    alpha[60:120, 120:140] = 1                    # left arm against it
+    alpha[60:120, 50:60] = 1                      # right arm apart (gap at 60..80)
+    pose = {"left_hip": [110, 130, 1], "right_hip": [90, 130, 1],
+            "left_wrist": [130, 110, 1], "left_elbow": [130, 80, 1], "left_index": [130, 125, 1],
+            "right_wrist": [55, 110, 1], "right_elbow": [55, 80, 1], "right_index": [55, 125, 1],
+            "left_shoulder": [120, 50, 1], "right_shoulder": [80, 50, 1]}
+    assert arms_touching(pose, alpha) == ["left"]
+    assert any("left arm touches" in w for w in pose_warnings(pose, alpha))
+    rgba = np.ones((200, 200, 4), np.float32)
+    m = mask_hands(rgba, pose)
+    assert m[125, 130, 3] == 0 and m[125, 55, 3] == 0 and m[20, 100, 3] == 1
+
+
+def test_hand_skin_prefers_bare_forearms():
+    from photo2avatar.rig import hand_skin
+
+    rgba = np.ones((100, 100, 4), np.float32)
+    rgba[..., :3] = [0.2, 0.2, 0.6]               # sleeves
+    parts = np.full((100, 100), 4, np.uint8)
+    parts[:10] = 3                                # face skin
+    rgba[:10, :, :3] = [0.9, 0.7, 0.6]
+    pose = {"left_elbow": [50, 20, 1], "left_wrist": [50, 80, 1]}
+    rgb, bare = hand_skin(rgba, parts, pose)
+    assert not bare and np.allclose(rgb, [0.9, 0.7, 0.6])
+    parts[20:80, 40:60] = 2                       # bare forearm
+    rgba[20:80, 40:60, :3] = [0.6, 0.45, 0.4]
+    rgb, bare = hand_skin(rgba, parts, pose)
+    assert bare and np.allclose(rgb, [0.6, 0.45, 0.4])

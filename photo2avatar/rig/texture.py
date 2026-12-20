@@ -8,10 +8,11 @@ from PIL import Image
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from ..post.texture import bilinear, smoothstep
+from ..post.texture import bilinear, smoothstep, to_albedo
 
-MOUTH_RGB = np.array([0.32, 0.12, 0.11])
+MOUTH_RGB = np.array([0.16, 0.06, 0.06])   # inner lips and mouth: TalkingHead lights made 0.32 read as lipstick
 RAY_OFFSET_M = 0.004
+PHOTO_FACING = (0.3, 0.6)    # n·view: photo colour starts / is full (the rest from the statue's texture)
 
 
 def rasterize(tri_uv: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
@@ -49,11 +50,15 @@ def statue_texture(statue: trimesh.Trimesh) -> np.ndarray:
 
 def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: trimesh.Trimesh,
                  mouth: np.ndarray, eyes: np.ndarray | None = None, eye_ring: np.ndarray | None = None,
-                 side: np.ndarray | None = None, size: int = 2048) -> np.ndarray:
+                 side: np.ndarray | None = None, size: int = 2048, photo=None, photo_map=None,
+                 alpha: np.ndarray | None = None) -> np.ndarray:
     """Colour every texel of the fitted head from the statue surface just outside it (rays along -normal).
 
     mouth: vertices inside the mouth (dark). eyes / eye_ring / side (template x of each vertex): the lids get
     the skin tone of the ring around each eye instead of the statue's painted eye.
+    photo (post.texture.PhotoSource) + photo_map (person.png pixels of 3D points) + alpha (person.png alpha):
+    where the face looks at the camera and nothing is in front of it, colour comes straight from the
+    full-resolution photo instead of the statue's texture atlas (a few pixels per millimetre more).
     """
     tex_img = statue_texture(statue)
     tid, bary = rasterize(tri_uv, size)
@@ -78,6 +83,17 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
         _, vi = cKDTree(statue.vertices).query(P[miss])
         cuv = statue.visual.uv[vi]
         col[miss] = bilinear(tex_img, np.c_[cuv[:, 0] * W, (1 - cuv[:, 1]) * H])
+    if photo is not None and photo_map is not None:
+        uvp = photo_map.px(P)
+        w = smoothstep(*PHOTO_FACING, N[:, 2])
+        cand = np.nonzero(w > 0)[0]
+        if len(cand):
+            o = P[cand] + N[cand] * RAY_OFFSET_M
+            w[cand] *= ~statue.ray.intersects_any(o, np.tile([0.0, 0.0, 1.0], (len(cand), 1)))
+        if alpha is not None:
+            w *= smoothstep(0.85, 0.98, bilinear(alpha[..., None], uvp)[:, 0])
+        sel = w > 0
+        col[sel] = col[sel] * (1 - w[sel, None]) + to_albedo(photo.sample(uvp[sel])) * w[sel, None]
     m = np.einsum("ij,ij->i", b, mouth[t].astype(float))
     col = col * (1 - m[:, None]) + MOUTH_RGB * m[:, None]
     if eyes is not None and eye_ring is not None and side is not None:
@@ -97,22 +113,39 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
     return tex[iy, ix].clip(0, 1)
 
 
-def iris_rgb(person_rgba: np.ndarray, landmarks_px: np.ndarray) -> np.ndarray | None:
-    """Median iris colour from the photo (MediaPipe iris landmarks 468-477), None if they are missing."""
+# eye openings (MediaPipe face mesh): the subject's right, then left
+EYE_OPENING = ([33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
+               [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466])
+
+
+def iris_rgb(image: np.ndarray, landmarks_px: np.ndarray) -> np.ndarray | None:
+    """Median iris colour (MediaPipe iris landmarks 468-477), None if the irises are too small to read.
+
+    Only pixels inside both the iris circle and the eye opening count (the circle alone takes in lids, lashes
+    and skin, which made every iris a reddish brown), without white of the eye, pupil or highlights."""
+    from PIL import ImageDraw
+
     out = []
-    for c, ring in ((468, range(469, 473)), (473, range(474, 478))):
+    H, W = image.shape[:2]
+    for (c, ring), opening in zip(((468, range(469, 473)), (473, range(474, 478))), EYE_OPENING, strict=True):
         centre = landmarks_px[c, :2]
         r = np.mean(np.linalg.norm(landmarks_px[list(ring), :2] - centre, axis=1))
-        if not np.isfinite(r) or r < 2:
+        if not np.isfinite(r) or r < 3:
             continue
-        H, W = person_rgba.shape[:2]
-        ys, xs = np.mgrid[0:H, 0:W]
-        d = np.hypot(xs - centre[0], ys - centre[1]) / r
-        px = person_rgba[(d > 0.35) & (d < 0.85)][:, :3]
-        lum = px.mean(1)
-        px = px[(lum > np.percentile(lum, 15)) & (lum < np.percentile(lum, 85))]
-        if len(px):
-            out.append(np.median(px, 0))
+        x0, y0 = np.floor(centre - r - 1).astype(int).clip(0)
+        x1, y1 = np.minimum(np.ceil(centre + r + 2).astype(int), [W, H])
+        ys, xs = np.mgrid[y0:y1, x0:x1]
+        mask = Image.new("L", (x1 - x0, y1 - y0), 0)
+        ImageDraw.Draw(mask).polygon([tuple(p) for p in landmarks_px[opening, :2] - [x0, y0]], fill=1)
+        inside = (np.hypot(xs + 0.5 - centre[0], ys + 0.5 - centre[1]) < 0.9 * r) & (np.asarray(mask) > 0)
+        px = image[y0:y1, x0:x1][inside][:, :3].astype(float)
+        if len(px) < 6:
+            continue
+        mx, mn = px.max(1), px.min(1)
+        sat = (mx - mn) / (mx + 1e-6)
+        keep = (mx > 0.06) & (mx < 0.92) & ~((sat < 0.12) & (mx > 0.55))
+        if keep.sum() >= 4:
+            out.append(np.median(px[keep], 0))
     return np.mean(out, 0) if out else None
 
 

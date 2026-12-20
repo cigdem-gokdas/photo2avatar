@@ -20,6 +20,21 @@ SOURCE_FACING = 0.35         # fill sources must face the camera more: grazing s
 SOURCE_ERODE_PX = 5          # ... and sit this far inside the cut-out
 EPS = 1e-3                   # ray start offset along the normal (m)
 HAIR = 1                     # prep part label
+CHROMA = 1.6                 # photo -> albedo colour gain, see to_albedo
+
+
+def to_albedo(rgb: np.ndarray, chroma: float | None = None) -> np.ndarray:
+    """Photo colours -> albedo for real-time viewers: colour away from grey is scaled in linear light, brightness
+    kept. A photo's colours are already lit and tone mapped (camera curve, often a filmic look); lit again
+    by a viewer's lights and tone mapper (TalkingHead: ACES) they lose most of their colour, so skin came out
+    chalk-white (face saturation 0.13 in the photo, 0.025 on screen; TalkingHead's own avatars keep 0.09)."""
+    k = CHROMA if chroma is None else chroma
+    a = np.asarray(rgb, np.float64).clip(0, 1)
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+    L = (lin @ [0.2126, 0.7152, 0.0722])[..., None]
+    lin = (L + (lin - L) * k).clip(0, 1)
+    out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+    return out.clip(0, 1).astype(np.asarray(rgb).dtype if np.asarray(rgb).dtype.kind == "f" else np.float64)
 
 
 def smoothstep(e0, e1, x):
@@ -36,6 +51,52 @@ def bilinear(img: np.ndarray, uv: np.ndarray) -> np.ndarray:
     fx, fy = (x - x0)[:, None], (y - y0)[:, None]
     return (img[y0, x0] * (1 - fx) * (1 - fy) + img[y0, x0 + 1] * fx * (1 - fy)
             + img[y0 + 1, x0] * (1 - fx) * fy + img[y0 + 1, x0 + 1] * fx * fy)
+
+
+class PhotoSource:
+    """Colours from the original photo (prep/source.jpg) for pixel positions in person.png's frame."""
+
+    def __init__(self, prep_dir):
+        import json
+        from pathlib import Path
+
+        prep_dir = Path(prep_dir)
+        meta = json.loads((prep_dir / "face.json").read_text())
+        self.img = np.asarray(Image.open(prep_dir / "source.jpg").convert("RGB"), np.float32) / 255
+        self.Minv = np.linalg.inv(np.array(meta["transform"], float))
+        self.scale = float(meta.get("source_scale", 1.0))
+
+    def px(self, uv: np.ndarray) -> np.ndarray:
+        """person.png pixels -> source.jpg pixels."""
+        uv = np.asarray(uv, float)
+        return (uv @ self.Minv[:2, :2].T + self.Minv[:2, 2]) * self.scale
+
+    def sample(self, uv: np.ndarray) -> np.ndarray:
+        return bilinear(self.img, self.px(uv))
+
+    @classmethod
+    def load(cls, prep_dir):
+        from pathlib import Path
+
+        return cls(prep_dir) if (Path(prep_dir) / "source.jpg").exists() else None
+
+
+def mask_hands(rgba: np.ndarray, pose: dict) -> np.ndarray:
+    """Copy of rgba with the hands' discs made transparent: in a full-body photo a hand often lies on a hip or
+    the clothes, and the rig replaces the generated hands anyway, so the surface under them is better filled
+    from the clothes around than painted with the hand."""
+    out = rgba.copy()
+    H, W = rgba.shape[:2]
+    yy, xx = np.mgrid[0:H, 0:W]
+    for side in ("left", "right"):
+        w, i = pose.get(f"{side}_wrist"), pose.get(f"{side}_index")
+        if not w or not i or min(w[2], i[2]) < 0.3:
+            continue
+        w, i = np.array(w[:2]), np.array(i[:2])
+        c = i                                   # the index knuckle: the disc reaches wrist and fingertips
+        r = max(1.6 * float(np.linalg.norm(i - w)), 6.0)
+        out[..., 3][(xx - c[0]) ** 2 + (yy - c[1]) ** 2 < r * r] = 0
+    return out
 
 
 def photo_weight(mesh: trimesh.Trimesh, P: np.ndarray, N: np.ndarray, rgba: np.ndarray,
@@ -127,7 +188,7 @@ def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarra
         tex = tex[iy, ix]
     stats = {"visible_vertices": float(known.mean()), "photo_texels": float((tw > 0.5).mean()),
              "hair_sources": hair_n}
-    return tex.clip(0, 1), stats
+    return to_albedo(tex.clip(0, 1)), stats
 
 
 def save_png(tex: np.ndarray, path) -> None:

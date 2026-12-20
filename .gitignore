@@ -41,5 +41,5 @@ AGENTS.md
 PLAN.md
 
 # Node
-node_modules/
+node_modules
 package-lock.json

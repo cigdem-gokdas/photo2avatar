@@ -148,6 +148,11 @@ TalkingHead's standing poses and plays its gestures (hand up, thumbs up, shrug, 
 
 *Synthetic head-to-toe photos and the avatars built from them, in TalkingHead's standing pose and gestures.*
 
+Check a full-body avatar in headless Chromium (`cd scripts/talkinghead_check && npm install && npx playwright install chromium`):
+`node run.mjs out/NAME/avatar.glb shot.png --full --hips <hips_y from avatar/rig.json> --body F` plays the rest pose and
+four gestures and reports skin stretch, feet on the floor and hands attached (plus a screenshot per pose).
+`scripts/threejs_check` is a second, TalkingHead-free check (Mixamo bones, ARKit and Oculus morphs, arm skinning) in plain three.js.
+
 - `prep` notices a standing person (taller than ~5.5 face heights), finds a face that is too small for the
   whole photo in a zoomed crop, and reads 33 body landmarks with MediaPipe Pose (Apache-2.0, downloaded on
   first use). It warns about hidden joints, raised arms and arms against the body.
@@ -155,13 +160,20 @@ TalkingHead's standing poses and plays its gestures (hand up, thumbs up, shrug, 
 - The rig puts each limb joint at the photo's x/y and the middle of the statue's cross-section in depth (feet
   from the mesh itself), skins the statue with Blender's bone-heat weights, turns the arms and legs to the
   A-pose TalkingHead's bone axes assume and makes that the rest pose. The face rig is the same as for busts.
+- Generated hands are mittens, often fused with a hip or the clothes, so they are cut off and replaced by the
+  template's hands, with fingers, tinted to the skin of the forearms (or of the face and legs under sleeves).
+  The photo's hands are kept out of the texture, and arm weights are held to each arm bone, so a hand that
+  rested on a skirt does not drag it along. Where an arm touched the body in the photo, the stretched surface
+  between them is cut and closed.
 
 TalkingHead's standing poses place the hips 1.0 m above the floor, which suits people around 1.75 m. The
 viewer scales that to the avatar's own hip height (`hips_y` in `avatar/rig.json`); in your own page do the
-same for every `head.poseTemplates[*].props["Hips.position"]` before `showAvatar`.
+same for every `head.poseTemplates[*].props["Hips.position"]` before `showAvatar`, then rebuild
+`head.poseBase` and `head.poseTarget` with `head.poseFactory(head.poseCurrentTemplate)` (TalkingHead builds
+them in its constructor, from the unscaled templates).
 
-Not yet: fingers (the generated hands are mittens and move as one), arms that touch the body in the photo,
-skirts and long loose hair.
+Weak spots: where a hand or arm touched the clothes in the photo the texture can keep faint marks, and skirts
+and long loose hair move with the legs and the head rather than on their own.
 
 ## Viewer
 

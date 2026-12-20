@@ -28,6 +28,7 @@ COVER_M = 0.006          # statue surface this close to the template face is rep
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
+HAND_SKIN = "young_caucasian_female/young_lightskinned_female_diffuse.png"   # MPFB CC0, tinted per photo
 
 
 def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict) -> np.ndarray:
@@ -61,6 +62,80 @@ def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict) -> np
     return keep
 
 
+def hand_skin(rgba: np.ndarray, parts: np.ndarray, pose: dict | None) -> np.ndarray:
+    """The photo's skin colour nearest the hands: body skin along the forearms' lower halves (the hand itself
+    is often in shadow or against the clothes), else all body skin, else face skin."""
+    ok = rgba[..., 3] > 0.9
+    H, W = parts.shape[:2]
+    if pose:
+        yy, xx = np.mgrid[0:H, 0:W]
+        near = np.zeros((H, W), bool)
+        for side in ("left", "right"):
+            e, w = pose.get(f"{side}_elbow"), pose.get(f"{side}_wrist")
+            if not e or not w or min(e[2], w[2]) < 0.5:
+                continue
+            a, b = np.array(w[:2]), np.array(e[:2])
+            ab = b - a
+            L2 = max(float(ab @ ab), 1.0)
+            t = (((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / L2).clip(0.15, 0.5)   # clear of the hand
+            dist = np.hypot(xx - (a[0] + t * ab[0]), yy - (a[1] + t * ab[1]))
+            near |= dist < 0.2 * np.sqrt(L2)
+        m = near & ok & (parts == 2)
+        if m.sum() > 100 and m.sum() > 0.6 * (near & ok).sum():                  # bare forearms, not sleeves
+            return np.median(rgba[m][:, :3], 0), True
+    for labels in ((2,), (3,)):
+        m = ok & np.isin(parts, labels)
+        if m.sum() > 200:
+            return np.median(rgba[m][:, :3], 0), False
+    return np.array([0.75, 0.6, 0.52]), False
+
+
+def forearm_albedo(statue: trimesh.Trimesh, joints: dict) -> np.ndarray | None:
+    """Median of the statue's own texture around the forearms' lower halves: the hands then match the arms
+    they join, whatever the photo-to-texture step did to the colour."""
+    vis = statue.visual
+    img = getattr(getattr(vis, "material", None), "baseColorTexture", None)
+    if img is None or getattr(vis, "uv", None) is None:
+        return None
+    tex = np.asarray(img.convert("RGB"), np.float64) / 255
+    H, W = tex.shape[:2]
+    V, uv = np.asarray(statue.vertices), np.asarray(vis.uv)
+    sel = np.zeros(len(V), bool)
+    for side in ("left", "right"):
+        if f"{side}_wrist" not in joints or f"{side}_elbow" not in joints:
+            continue
+        w, e = np.array(joints[f"{side}_wrist"]), np.array(joints[f"{side}_elbow"])
+        ab = e - w
+        t = ((V - w) @ ab / max(float(ab @ ab), 1e-9)).clip(0.15, 0.5)
+        sel |= np.linalg.norm(V - (w + t[:, None] * ab), axis=1) < 0.25 * np.linalg.norm(ab)
+    if sel.sum() < 50:
+        return None
+    px = tex[((1 - uv[sel, 1]) * (H - 1)).round().astype(int).clip(0, H - 1),
+             (uv[sel, 0] * (W - 1)).round().astype(int).clip(0, W - 1)]
+    return np.median(px, 0)
+
+
+def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: Path, pose: dict | None = None,
+                 arm_albedo: np.ndarray | None = None, size: int = 1024) -> list:
+    """MPFB's CC0 skin texture (for the template hands, which keep the template's UVs) tinted in linear light
+    to the skin colour near the hands: the statue's bare forearms when the photo shows them, else the photo's
+    skin. Returns that colour."""
+    from PIL import Image
+
+    from ..post.texture import to_albedo
+
+    rgb, bare_forearm = hand_skin(rgba, parts, pose)
+    target = arm_albedo if bare_forearm and arm_albedo is not None else to_albedo(rgb[None])[0]
+    lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)  # noqa: E731
+    base = np.asarray(Image.open(base_png).convert("RGB").resize((size, size), Image.LANCZOS), np.float64) / 255
+    bl = lin(base)
+    ref = np.median(bl[bl.sum(-1) > 0.15], 0)
+    out = (bl * (lin(target) / np.maximum(ref, 1e-4))).clip(0, 1)
+    out = np.where(out <= 0.0031308, out * 12.92, 1.055 * out ** (1 / 2.4) - 0.055)
+    save_png(out, out_png)
+    return target.round(4).tolist()
+
+
 def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path, tex: int = 2048) -> dict:
     t0 = time.time()
     statue_dir, prep_dir, out = Path(statue_dir), Path(prep_dir), Path(out_dir)
@@ -83,8 +158,10 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         from .body import joints_3d, place_limbs
 
         pr = post["projection"]
-        joints = joints_3d(statue, face["pose"], Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0)))
         th, tt = tpl.data["bones/head"].astype(float), tpl.data["bones/tail"].astype(float)
+        ankle_h = f.s * float(th[names.index("LeftFoot"), 1] - min(th[:, 1].min(), tt[:, 1].min()))
+        joints = joints_3d(statue, face["pose"], Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0)),
+                           ankle_height=ankle_h)
         parents = dict(zip(names, (str(x) for x in tpl.data["bones/parent"]), strict=True))
         limbs = place_limbs(names, parents, f.bone_head, f.bone_tail, th, tt, f.s, joints)
         apose = {n: (tt[names.index(n)] - th[names.index(n)]).tolist() for n in limbs}
@@ -112,23 +189,48 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     X, T = f.verts["body"], tpl.data["body/tris"]
     lifted = statue.copy()
     lifted.apply_translation(lift)
+    from PIL import Image
+
+    from ..post.align import FaceWarp, Projection
+    from ..post.texture import PhotoSource
+
+    rgba = np.asarray(Image.open(prep_dir / "person.png").convert("RGBA"), np.float32) / 255
+    pr = post["projection"]
+    proj = Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0))
+    photo_px = np.array(face["landmarks"], float)[:, :2]
+    geo_px = proj.px(np.nan_to_num(lm))
+    bad = ~np.isfinite(lm).all(1)
+    geo_px[bad] = photo_px[bad]
+    photo_map = FaceWarp(proj.after(1.0, lift), geo_px, photo_px)
     save_png(head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=reg["eyes"], eye_ring=reg["eye_ring"],
-                          side=tpl.data["body/verts"][:, 0].astype(float), size=tex), work / "head.png")
+                          side=tpl.data["body/verts"][:, 0].astype(float), size=tex,
+                          photo=PhotoSource.load(prep_dir), photo_map=photo_map, alpha=rgba[..., 3]),
+             work / "head.png")
 
     eye_dir = tpl.mpfb_data / "eyes" / "materials"
     cands = {p.stem.removesuffix("_eye"): eye_texture_iris(p) for p in sorted(eye_dir.glob("*_eye.png"))}
-    from PIL import Image
-
-    rgba = np.asarray(Image.open(prep_dir / "person.png").convert("RGBA"), np.float32) / 255
-    iris = iris_rgb(rgba, np.array(face["landmarks"], float))
+    src = PhotoSource.load(prep_dir)
+    lm_photo = np.array(face["landmarks"], float)
+    if src is not None:                      # the full-resolution photo: full-body irises are a few pixels
+        lm_src = lm_photo.copy()
+        lm_src[:, :2] = src.px(lm_photo[:, :2])
+        iris = iris_rgb(src.img, lm_src)
+    else:
+        iris = iris_rgb(rgba, lm_photo)
     eye = pick_eye_texture(iris, cands)
 
     npz = {f"{r}/verts": v for r, v in f.verts.items()} | {f"{r}/keys": k for r, k in f.keys.items()}
     npz |= {"bones/names": tpl.data["bones/names"], "bones/head": f.bone_head, "bones/tail": f.bone_tail}
     np.savez(work / "fit.npz", **npz)
     np.save(work / "keep.npy", reg["keep"])
+    hands = None
+    if full:
+        hands = {"texture": str(work / "hands.png")}
+        hands["skin_rgb"] = hand_texture(rgba, np.asarray(Image.open(prep_dir / "parts.png")),
+                                         tpl.mpfb_data / "skins" / HAND_SKIN, work / "hands.png",
+                                         pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints))
     params = {
-        "full": full, "apose": apose,
+        "full": full, "apose": apose, "hands": hands,
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
         "eye_texture": str(eye_dir / f"{eye}_eye.png"), "shell": str(work / "shell.glb"),
         "axes": str(tpl.dir / "rig" / "axes.json"), "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
