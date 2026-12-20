@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# outputs, inputs, model weights (downloaded on first run)
+out/
+inputs/
+weights/
+checkpoints/
+*.ckpt
+*.safetensors
+*.pth
+*.bin
+
+# personal photos: real examples live only in examples/ and must be licensed or generated
+/*.jpg
+/*.jpeg
+/*.png
+/*.heic
+
+# Blender
+*.blend1
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# AI tool files
+.claude/
+CLAUDE.md
+AGENTS.md
+.cursor/
+PLAN.md

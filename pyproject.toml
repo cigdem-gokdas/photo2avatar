@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "photo2avatar"
+version = "0.1.0.dev0"
+description = "One photo in, a rigged, talking 3D avatar out (Mixamo skeleton, 52 ARKit blendshapes, Oculus visemes)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Çiğdem Gökdaş" }]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["3d-avatar", "image-to-3d", "talking-head", "blender", "lip-sync", "arkit-blendshapes"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+
+[project.urls]
+Homepage = "https://github.com/cigdem-gokdas/photo2avatar"
+Issues = "https://github.com/cigdem-gokdas/photo2avatar/issues"
+
+[project.scripts]
+photo2avatar = "photo2avatar.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["photo2avatar"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
