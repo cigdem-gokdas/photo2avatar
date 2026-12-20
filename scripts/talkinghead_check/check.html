@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<!-- three.js and TalkingHead (MIT, pinned commit) from jsDelivr -->
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js/+esm",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/",
+ "talkinghead":"https://cdn.jsdelivr.net/gh/met4citizen/TalkingHead@7dfb8c08d76ade04d399c9f93347d606cfa426f1/modules/talkinghead.mjs"}}</script>
+<style>body{margin:0}#avatar{width:600px;height:600px}</style></head>
+<body><div id="avatar"></div>
+<script type="module">
+// Loads avatar.glb, speaks six words with silent audio (lip-sync from word timings) and records how far
+// the visemes and blinks move. Results land in window.result.
+import { TalkingHead } from "talkinghead";
+const q = new URLSearchParams(location.search);
+const result = window.result = { errors: [], done: false };
+try {
+  const head = new TalkingHead(document.getElementById("avatar"), {
+    ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: q.get("view") || "upper" });
+  await head.showAvatar({ url: q.get("glb"), body: "F", lipsyncLang: "en", avatarMood: "neutral" });
+  for (let i = 0; i < 100 && !head.lipsync?.en; i++) await new Promise(r => setTimeout(r, 100));  // module loads async
+  const meshes = [];
+  head.armature.traverse(o => { if (o.morphTargetDictionary) meshes.push(o); });
+  const names = new Set(meshes.flatMap(m => Object.keys(m.morphTargetDictionary)));
+  result.morphs = names.size;
+  result.visemes = [...names].filter(k => k.startsWith("viseme_")).length;
+  const peak = {};
+  const timer = setInterval(() => meshes.forEach(m => Object.entries(m.morphTargetDictionary).forEach(([k, i]) => {
+    peak[k] = Math.max(peak[k] ?? 0, m.morphTargetInfluences[i]); })), 20);
+  const sr = head.audioCtx.sampleRate;
+  head.speakAudio({ audio: head.audioCtx.createBuffer(1, sr * 3, sr),
+                    words: ["hello", "world", "this", "avatar", "can", "talk"],
+                    wtimes: [100, 500, 1000, 1300, 1900, 2200], wdurations: [350, 450, 250, 550, 250, 500] });
+  await new Promise(r => setTimeout(r, 1200));
+  result.speaking = true;                       // screenshot moment
+  await new Promise(r => setTimeout(r, 6000));  // blinks come every few seconds
+  clearInterval(timer);
+  result.visemePeak = Math.max(...Object.entries(peak).filter(([k]) => k.startsWith("viseme_")).map(([, v]) => v));
+  result.blinkPeak = Math.min(peak.eyeBlinkLeft ?? 0, peak.eyeBlinkRight ?? 0);
+} catch (e) { result.errors.push(String(e && e.stack || e)); }
+result.done = true;
+</script></body></html>

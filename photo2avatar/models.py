@@ -40,6 +40,24 @@ MODELS: dict[str, ModelFile] = {
     ),
 }
 
+# TalkingHead's MPFB rig (Mika Suominen): bone layout and weights are CC0, the add-on (read only for its bone
+# axis table) is MIT. Pinned to one commit.
+_TH = "https://raw.githubusercontent.com/met4citizen/TalkingHead/7dfb8c08d76ade04d399c9f93347d606cfa426f1/blender/MPFB/"
+MODELS.update({
+    "talkinghead-rig": ModelFile(
+        "talkinghead.mpfbskel", _TH + "talkinghead.mpfbskel",
+        "a3965c8298137dbc07cadcd0863974fc2e523a62245cf4719b5f266d9cbad058", 80119, "CC0 (TalkingHead MPFB rig)",
+    ),
+    "talkinghead-weights": ModelFile(
+        "talkinghead.mhw", _TH + "talkinghead.mhw",
+        "8d0175a31e2255a322efbcd051a2a0c738a552168feaa28a3975d6be22c8af0e", 2922565, "CC0 (TalkingHead MPFB rig)",
+    ),
+    "talkinghead-addon": ModelFile(
+        "talkinghead-addon.py", _TH + "talkinghead-addon.py",
+        "5afe86034e916b229eb026283f07399e22680f54d2109628234d96e5bd7f9669", 31920, "MIT (TalkingHead)",
+    ),
+})
+
 
 def models_dir() -> Path:
     return paths.cache_dir() / "models"

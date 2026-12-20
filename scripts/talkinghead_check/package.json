@@ -1,0 +1,7 @@
+{
+  "name": "photo2avatar-talkinghead-check",
+  "private": true,
+  "type": "module",
+  "description": "Headless check that a photo2avatar GLB loads, lip-syncs and blinks in TalkingHead",
+  "dependencies": { "playwright": "^1.57.0" }
+}

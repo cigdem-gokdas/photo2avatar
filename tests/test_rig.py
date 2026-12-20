@@ -1,0 +1,76 @@
+import numpy as np
+import pytest
+
+from photo2avatar.rig.fit import graph_laplacian, inside_polygon, sstep, umeyama
+from photo2avatar.rig.template import bone_axes
+from photo2avatar.rig.texture import pick_eye_texture, rasterize
+
+
+def test_umeyama_recovers_similarity():
+    rng = np.random.default_rng(1)
+    A = rng.normal(size=(50, 3))
+    th = 0.4
+    R = np.array([[np.cos(th), 0, np.sin(th)], [0, 1, 0], [-np.sin(th), 0, np.cos(th)]])
+    B = 1.7 * A @ R.T + [0.1, -2.0, 0.5]
+    s, R2, t = umeyama(A, B)
+    assert abs(s - 1.7) < 1e-9 and np.allclose(R2, R) and np.allclose(t, [0.1, -2.0, 0.5])
+
+
+def test_graph_laplacian_is_a_membrane():
+    tris = np.array([[0, 1, 2], [0, 2, 3]])
+    K = graph_laplacian(4, tris).toarray()
+    assert np.allclose(K, K.T) and np.allclose(K.sum(1), 0)
+    assert K[0, 0] == 3 and K[1, 3] == 0                     # 1 and 3 are not joined by an edge
+
+
+def test_inside_polygon_skips_missing_points_and_grows():
+    square = np.array([[0, 0], [1, 0], [np.nan, np.nan], [1, 1], [0, 1]], float)
+    pts = np.array([[0.5, 0.5], [1.05, 0.5], [2, 2]])
+    assert inside_polygon(pts, square).tolist() == [True, False, False]
+    assert inside_polygon(pts, square, grow=0.1).tolist() == [True, True, False]
+
+
+def test_sstep_ends():
+    assert sstep(0, 1, -1) == 0 and sstep(0, 1, 2) == 1 and sstep(0, 1, 0.5) == 0.5
+
+
+def test_rasterize_lower_left_half():
+    uv = np.array([[[0, 0], [1, 0], [0, 1]]], float)          # v up: covers the lower-left half of the image
+    tri, bary = rasterize(uv, 64)
+    cov = (tri == 0).mean()
+    assert 0.45 < cov < 0.56
+    assert tri[63, 0] == 0 and tri[0, 63] == -1             # bottom-left in, top-right out
+    assert np.allclose(bary[tri == 0].sum(1), 1, atol=1e-4)
+
+
+def test_rasterize_skips_nan_triangles():
+    uv = np.full((1, 3, 2), np.nan)
+    tri, _ = rasterize(uv, 16)
+    assert (tri == -1).all()
+
+
+def test_pick_eye_texture():
+    cands = {"brown": np.array([0.35, 0.2, 0.12]), "blue": np.array([0.3, 0.45, 0.65]),
+             "green": np.array([0.3, 0.45, 0.3])}
+    assert pick_eye_texture(np.array([0.12, 0.2, 0.3]), cands) == "blue"     # dark blue still blue
+    assert pick_eye_texture(np.array([0.5, 0.3, 0.2]), cands) == "brown"
+    assert pick_eye_texture(None, cands) == "brown"
+
+
+def test_bone_axes_read_without_running(tmp_path):
+    f = tmp_path / "addon.py"
+    f.write_text("import bpy\nraise SystemExit('must not run')\nBONE_AXES_DATA_A = {'Head': [0.0, 0.0, 1.0]}\n")
+    assert bone_axes(f) == {"Head": [0.0, 0.0, 1.0]}
+    f.write_text("X = 1\n")
+    with pytest.raises(ValueError):
+        bone_axes(f)
+
+
+def test_compress_without_node_copies(tmp_path, monkeypatch):
+    from photo2avatar import doctor, export
+
+    monkeypatch.setattr(doctor, "find_node", lambda: None)
+    src = tmp_path / "a.glb"
+    src.write_bytes(b"glTF")
+    assert export.compress(src, tmp_path / "b.glb") is False
+    assert (tmp_path / "b.glb").read_bytes() == b"glTF"

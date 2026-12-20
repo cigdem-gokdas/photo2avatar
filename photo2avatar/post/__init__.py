@@ -83,3 +83,9 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     info["seconds"] = round(time.time() - t0, 1)
     (out / "post.json").write_text(json.dumps(info, indent=1, default=float))
     return info
+
+
+def load_landmarks(post_json: str | Path) -> np.ndarray:
+    """(478, 3) landmarks from post.json, NaN where the mesh had none."""
+    pts = json.loads(Path(post_json).read_text())["landmarks"]
+    return np.array([p if p is not None else [np.nan] * 3 for p in pts], float)

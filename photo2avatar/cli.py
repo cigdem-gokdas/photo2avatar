@@ -53,7 +53,7 @@ def cmd_build(args: argparse.Namespace) -> int:
               "pip install 'photo2avatar[triposg]'", file=sys.stderr)
         return 1
     out = Path(args.out) if args.out else default_out(args.image)
-    print(f"[1/4] preparing {args.image}")
+    print(f"[1/6] preparing {args.image}")
     try:
         r = prepare(args.image, out / "prep")
     except (PrepError, FileNotFoundError) as e:
@@ -63,12 +63,12 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(f"  warning: {w}", file=sys.stderr)
     from .backends import triposg
 
-    print(f"[2/4] generating the shape with TripoSG (seed {args.seed})\n  note: {BACKENDS['triposg'].license_note}")
+    print(f"[2/6] generating the shape with TripoSG (seed {args.seed})\n  note: {BACKENDS['triposg'].license_note}")
     g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps,
                          decoder=args.decoder)
     triposg.unload()
     print(f"  {g.faces:,} faces in {g.seconds:.0f} s ({g.decoder} decoder, peak VRAM {g.peak_vram_gb:.1f} GB)")
-    print("[3/4] clean-up, metric scale, UVs and texture from the photo")
+    print("[3/6] clean-up, metric scale, UVs and texture from the photo")
     from .blender import BlenderError, render_views
     from .post import postprocess
 
@@ -81,15 +81,38 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(f"  warning: {w}", file=sys.stderr)
     print(f"  {info['faces']:,} faces, {info['height_m']:.2f} m tall, texture {info['texture']}², "
           f"face features moved {info['face_shift_px']['median'] if info['face_shift_px'] else 0} px onto the photo")
-    print("[4/4] rendering previews")
+    print("[4/6] face rig and skeleton (template fitted to the face, hair and clothes from the statue)")
+    from .export import compress
+    from .rig import build_rig
+
+    try:
+        rig = build_rig(out / "statue", out / "prep", out / "avatar", tex=args.texture)
+    except (BlenderError, ValueError, RuntimeError) as e:
+        print(f"photo2avatar build: {e}", file=sys.stderr)
+        return 1
+    fit = rig["fit"]
+    print(f"  landmarks {fit['landmark_mm']} mm from the statue's, face surface within "
+          f"{fit['face_surface_mm']['p95']} mm (95%), eyes: {rig['eye_texture']}")
+    print("[5/6] compressing (meshopt + WebP)")
+    final = out / "avatar.glb"
+    try:
+        if not compress(out / "avatar" / "avatar.glb", final):
+            print("  Node.js not found: wrote the uncompressed GLB", file=sys.stderr)
+    except (RuntimeError, OSError) as e:
+        print(f"  compression failed, wrote the uncompressed GLB: {e}", file=sys.stderr)
+        import shutil
+
+        shutil.copy(out / "avatar" / "avatar.glb", final)
+    print(f"  {final.stat().st_size / 1e6:.1f} MB")
+    print("[6/6] rendering previews")
     for mesh, png, tex in ((g.mesh, out / "triposg" / "views.png", False),
-                           (out / "statue" / "statue.glb", out / "statue" / "views.png", True)):
+                           (out / "statue" / "statue.glb", out / "statue" / "views.png", True),
+                           (out / "avatar" / "avatar.glb", out / "avatar" / "views.png", True)):
         try:
             render_views(mesh, png, textured=tex)
         except BlenderError as e:
             print(f"  preview skipped: {e}", file=sys.stderr)
-    print(f"statue:  {out / 'statue' / 'statue.glb'}\npreview: {out / 'statue' / 'views.png'}\n"
-          "(face rig and skeleton come in the next release)")
+    print(f"avatar:  {final}\npreview: {out / 'avatar' / 'views.png'}")
     return 0
 
 

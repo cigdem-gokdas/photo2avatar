@@ -2,8 +2,8 @@
 
 **One photo in, a rigged, talking 3D avatar out.**
 
-> Status: early development. `doctor`, `prep` and `build` up to a clean, textured statue work today;
-> the face rig and skeleton are next.
+> Status: early development. `build` goes from one photo to a GLB that talks and blinks in TalkingHead;
+> the viewer, more backends and the Claude Code plugin are next.
 
 Open image-to-3D models (TripoSG, Hunyuan3D, TRELLIS) produce a good-looking *statue*: no skeleton,
 no facial expressions, no way to speak. photo2avatar turns that statue into an avatar you can use:
@@ -13,7 +13,7 @@ no facial expressions, no way to speak. photo2avatar turns that statue into an a
 - a GLB that loads straight into [TalkingHead](https://github.com/met4citizen/TalkingHead) and speaks with lip sync
 
 ```bash
-photo2avatar build selfie.jpg      # today: out/selfie/statue/statue.glb; soon: out/selfie/avatar.glb
+photo2avatar build selfie.jpg      # -> out/selfie/avatar.glb (~3 MB)
 photo2avatar view out/selfie       # before/after viewer, "talk" button   (coming soon)
 ```
 
@@ -28,8 +28,9 @@ not shipped here**, and keep their own licenses. Check them before you use the o
 | Hunyuan3D-2.1 | shape + PBR texture | 10 GB shape, 21 GB texture | Tencent Hunyuan Community: **not licensed in the EU, the UK or South Korea** | same |
 | TRELLIS | shape + texture | 16 GB | MIT | MIT |
 
-Other models used during preparation: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter
-(Apache-2.0), MakeHuman / MPFB assets (CC0).
+Other models and assets: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter (Apache-2.0),
+MakeHuman / MPFB assets (CC0), TalkingHead's MPFB rig and weights (CC0, by Mika Suominen; its bone axis
+table is read from the MIT-licensed add-on), glTF-Transform for compression (MIT, run with `npx`).
 
 ## Photo preparation
 
@@ -63,9 +64,51 @@ photo2avatar build selfie.jpg      # prep -> TripoSG -> clean-up + texture -> ou
    a clay render of the mesh and a local warp moves the photo's features onto the geometry's.
 4. `post.json` keeps the photo-mesh projection and the 478 face landmarks in 3D for the face rig.
 
-On an 8 GB card a build takes about 3 minutes; generation peaks at 4.4 GB of VRAM: the transformer leaves the GPU
+On an 8 GB card a full build takes about 3 minutes; generation peaks at 4.4 GB of VRAM: the transformer leaves the GPU
 before surface extraction, and below 12 GB the hierarchical extractor replaces the faster flash one (which
 peaks above 8 GB). Weights are converted to fp16 once after download (3.8 GB on disk).
+
+## Face rig and skeleton
+
+```bash
+photo2avatar build selfie.jpg      # ... -> out/selfie/avatar.glb
+```
+
+![Avatar](examples/avatar/ayla.jpg)
+
+| ![talking](examples/avatar/ayla_talking.jpg) | ![talking](examples/avatar/deniz_talking.jpg) | ![talking](examples/avatar/kerem_talking.jpg) |
+|---|---|---|
+
+*Mid-sentence in TalkingHead (headless check, lip sync from word timings).*
+
+A generated statue has no mouth to open and no eyelids to close, so the face comes from a template:
+an MPFB human (CC0) with TalkingHead's rig, eyes, teeth, tongue, eyelashes, 52 ARKit and 15 Oculus viseme
+shape keys.
+
+1. **Fit**: MediaPipe finds the same 478 points on clay renders of the template and of the statue. A
+   similarity transform, a smooth landmark warp and a membrane-regularised surface fit put the template's
+   face on the statue's (within 0.6 mm for 95% of the face); eyelids and the mouth keep their own shape.
+2. **Hair and clothes** stay the statue's own surface. Where the template face takes over, the statue is
+   cut out and dives under the template's edge, so there is no visible seam line; the rest of the template
+   head sits just inside the hair.
+3. **Texture**: the template's head gets its own UV layout (the face takes about half of it) and reads its
+   colours off the statue; eyelids take the surrounding skin tone, the mouth inside is dark, the iris
+   texture is the MPFB one closest to the photo's iris colour.
+4. **Skeleton**: bones go to the fitted positions with Mixamo/Ready Player Me axes (TalkingHead sets
+   absolute bone rotations); hair and clothes are skinned to head, neck and upper spine, copying the
+   template's weights where the two meet. The avatar is a bust on a full skeleton: two tiny triangles on the
+   toes keep players that stand the lowest point on the floor from sinking it.
+5. **Compression**: meshopt geometry and WebP textures with glTF-Transform, about 3 MB.
+
+Check an avatar the way the acceptance test does (headless Chromium, needs Node.js):
+
+```bash
+cd scripts/talkinghead_check && npm install && npx playwright install chromium
+node run.mjs ../../out/selfie/avatar.glb shot.png    # prints {"ok": true, ...}: loaded, lip-syncs, blinks
+```
+
+Known limits: lighting baked into the photo stays in the texture (bright photos look washed out under
+TalkingHead's lights); the arms are part of the clothes and do not follow hand gestures.
 
 ## Install
 

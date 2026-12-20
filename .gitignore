@@ -39,3 +39,7 @@ CLAUDE.md
 AGENTS.md
 .cursor/
 PLAN.md
+
+# Node
+node_modules/
+package-lock.json

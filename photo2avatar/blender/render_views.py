@@ -23,8 +23,17 @@ def main():
     src, dst, size, textured = args()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=src)
+    shapes = {pb.custom_shape for o in bpy.context.scene.objects if o.type == "ARMATURE" for pb in o.pose.bones}
+    for o in [o for o in shapes if o is not None]:
+        bpy.data.objects.remove(o)    # the importer's bone display shapes
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
-    pts = [o.matrix_world @ v.co for o in meshes for v in o.data.vertices]
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for o in [o for o in meshes if len(o.data.vertices) > 16]:   # not the avatar's tiny foot anchors
+        # evaluated: skinned meshes are framed where they are drawn
+        ev = o.evaluated_get(dg)
+        pts += [ev.matrix_world @ v.co for v in ev.to_mesh().vertices]
+        ev.to_mesh_clear()
     lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
     hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
     c, k = (lo + hi) / 2, 1.0 / max(hi.z - lo.z, 1e-6)
@@ -41,7 +50,8 @@ def main():
             o.data.materials.append(clay)
         for p in o.data.polygons:
             p.use_smooth = True
-        o.parent = pivot
+    for o in [o for o in bpy.context.scene.objects if o.parent is None and o is not pivot]:
+        o.parent = pivot              # top-level only: skinned meshes stay under their armature
         o.matrix_parent_inverse.identity()
     pivot.scale = (k, k, k)
     pivot.location = -c * k

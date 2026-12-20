@@ -12,14 +12,15 @@ class BlenderError(RuntimeError):
     pass
 
 
-def run(script: str, *args: str, timeout: float = 1800) -> str:
-    """Run one of this folder's scripts in background Blender; stdout on success."""
+def run(script: str, *args: str, timeout: float = 1800, blend: str | Path | None = None) -> str:
+    """Run one of this folder's scripts in background Blender (on `blend` if given); stdout on success."""
     from ..doctor import find_blender
 
     exe = find_blender()
     if not exe:
         raise BlenderError("Blender not found (run `photo2avatar doctor`)")
-    cmd = [exe, "-b", "--factory-startup", "-P", str(HERE / script), "--", *map(str, args)]
+    cmd = [exe, "-b", "--factory-startup", *([str(blend)] if blend else []), "-P", str(HERE / script), "--",
+           *map(str, args)]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0 or "Traceback" in p.stderr or "Traceback" in p.stdout:
         tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-15:])

@@ -71,3 +71,39 @@
 - Uncompressed statue.glb is ~4 MB with a 2048² PNG; meshopt + WebP come with the export step.
 - Known limits: the back has no detail (a striped shirt has a plain back); lighting baked into the photo
   stays in the texture.
+
+## Milestone 5: face rig and skeleton
+
+- Template: MPFB human (CC0) built headless with TalkingHead's CC0 rig (`talkinghead.mpfbskel` +
+  `.mhw`, pinned commit, checksummed), low-poly eyes, teeth, tongue, eyelashes, 52 ARKit faceunits and
+  15 Meta visemes interpolated onto the proxies. MPFB only looks for custom rigs in its user data folder;
+  its cached list is pointed at our copy instead of writing there. Bone rolls follow the A-pose axis table
+  of TalkingHead's add-on (read with `ast`, never executed). Built once per machine (~15 s) and cached
+  with its landmarks: MediaPipe finds 476/478 points on a clay render of the template.
+- Fit (`rig/fit.py`, ~1.5 s): Umeyama similarity on the landmarks, a linear-RBF warp of the residuals
+  fading out down the neck, then sparse least squares: face vertices onto the statue surface, the rest of
+  the kept head just inside it, landmarks as soft constraints. Lessons:
+  - front rays through the closed lips land in the template's mouth (90 mm off) and iris rays in the eye
+    socket: inner lip contour and lid/iris points are left out;
+  - the statue's eyes are closed-looking blobs: pulling lids onto them shut the eyes, so lids keep their
+    shape and only the eye corners count;
+  - a thin-plate (bi-Laplacian) energy carried the lip slope into the free mouth cavity and inflated it by
+    7 mm; a membrane (graph Laplacian on the displacement) does not overshoot;
+  - "face" must be seen from the front, or the back wall of the mouth counts as face.
+- Template head UVs: MakeHuman's layout gives the face 2% of the texture. A second UV layer on the kept
+  head and neck, unwrapped on a copy with the face blown up 2x in 3D (smart project sizes islands by area;
+  the pack operator did nothing in background mode), gives the face oval 27%.
+- Shell: statue faces close to the template face are cut out; island filtering must run on the
+  position-welded mesh or UV islands of the shirt disappear. A 0.6 mm step at the cut showed as a dark
+  line, so the statue now dives 2.5 mm under the template towards its cut edge.
+- TalkingHead specifics found with a headless check (`scripts/talkinghead_check`): it sets `Hips.position`
+  to y = 1 and then lowers the hips until the lowest skinned point touches the floor, so a bust sank out
+  of view. Two tiny toe triangles keep the lowest point at the feet. Bone rotations are absolute, so bone
+  directions keep the template's upright axes rather than the photo's head tilt. The CDN build loads the
+  lip-sync module asynchronously; wait for it before `speakAudio`.
+- Blender's glTF importer adds an icosphere as bone display shape: preview framing must skip it, and
+  framing uses evaluated (skinned) meshes.
+- Result: all three examples load in TalkingHead without warnings, viseme peaks ~0.6-0.9, both eyes blink
+  fully; final GLBs 2.7-3.1 MB after meshopt + WebP. Full build ~190 s on the RTX 4060.
+- Known limits: photo lighting stays in the texture (bright synthetic photos look pale under TalkingHead's
+  lights), faint seams can remain at the forehead in path-traced renders, arms are rigid with the chest.

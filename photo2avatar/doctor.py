@@ -253,6 +253,12 @@ def check_mpfb(blender_version: tuple[int, ...] | None) -> Check:
     return Check("MPFB + assets", OK, f"extension + {', '.join(MPFB_PACKS)}")
 
 
+def find_node() -> str | None:
+    """A usable Node.js: inside WSL the Windows install on /mnt is skipped."""
+    exe = shutil.which("node")
+    return None if exe and is_wsl() and exe.startswith("/mnt/") else exe
+
+
 def check_node(runner: Runner = run) -> Check:
     exe = shutil.which("node")
     hint = f"Install Node.js {MIN_NODE}+ (needed to optimise the GLB with gltf-transform)."
