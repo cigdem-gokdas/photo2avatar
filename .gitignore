@@ -43,3 +43,6 @@ PLAN.md
 # Node
 node_modules
 package-lock.json
+
+# check outputs
+scripts/*_check/*.png
