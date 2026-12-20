@@ -3,7 +3,7 @@
 **Tek bir fotoğraftan iskeletli, yüz ifadeleri olan ve konuşabilen 3B avatar.**
 
 > Durum: geliştirme aşamasında. `build` tek fotoğraftan TalkingHead'de konuşan ve göz kırpan bir GLB
-> üretiyor; görüntüleyici, diğer arka uçlar ve Claude Code eklentisi sırada.
+> üretiyor, `view` onu Türkçe ya da İngilizce konuşturuyor; Claude Code eklentisi sırada.
 
 Açık görüntüden-3B modelleri (TripoSG, Hunyuan3D, TRELLIS) güzel bir *heykel* üretir; iskeleti, yüz
 ifadesi yoktur, konuşamaz. photo2avatar bu heykeli kullanılabilir bir avatara çevirir: Mixamo adlı iskelet,
@@ -19,14 +19,27 @@ photo2avatar view out/selfie  # fotoğraf, heykel ve konuşan avatar tarayıcıd
 
 ## Arka uçlar ve lisanslar
 
-photo2avatar'ın kendisi MIT lisanslıdır. Arka uçların ağırlıkları ve çalıştırma kodu bu repoda **yoktur**,
-ilk çalıştırmada ayrıca iner ve kendi lisanslarına tabidir:
+photo2avatar'ın kendisi MIT lisanslıdır. Model ağırlıkları bu repoda **yoktur**, ilk çalıştırmada ayrıca iner
+ve kendi lisanslarına tabidir:
 
 | Arka uç | Çıktı | VRAM (yaklaşık) | Ağırlıklar | Çalıştırma kodu |
 |---|---|---|---|---|
-| **TripoSG** (varsayılan) | şekil | 8 GB | MIT | kısmen Tencent Hunyuan / FlashVDM Community lisanslı: **AB, Birleşik Krallık ve Güney Kore'de geçersiz**; ilk çalıştırmada ayrıca iner |
-| Hunyuan3D-2.1 | şekil + PBR doku | şekil 10 GB, doku 21 GB | Tencent Hunyuan Community: **AB, Birleşik Krallık ve Güney Kore'de geçersiz** | aynı |
-| TRELLIS | şekil + doku | 16 GB | MIT | MIT |
+| **TripoSG** (varsayılan) | şekil | 8 GB | MIT | **photo2avatar'ın kendi yazımı (MIT)**, aşağıya bakın |
+| Hunyuan3D-2.1 (yalnız `--where hf`) | şekil + PBR doku | şekil 10 GB, doku 21 GB | Tencent Hunyuan Community: **AB, Birleşik Krallık ve Güney Kore'de geçersiz** | aynı, yazarların Space'inde çalışır |
+| TRELLIS (yalnız `--where hf`) | şekil + doku | 16 GB | MIT | MIT, topluluk Space'inde çalışır |
+
+Her arka uçtan yalnızca şekil alınır; doku her zaman sizin fotoğrafınızdan gelir.
+
+GPU'su olmayanlar için: [notebooks/colab.ipynb](notebooks/colab.ipynb) ücretsiz T4'te her şeyi kurar ve
+çalıştırır; `--where hf` (deneysel) şekli modelin herkese açık Hugging Face Space'inde üretir. Bu, hazırlanan
+fotoğrafı üçüncü taraf bir hizmete **yükler**; anonim kota günde birkaç dakikadır, `HF_TOKEN` ile artar.
+
+TripoSG'nin yayımlanan çalıştırma kodu kısmen Tencent Hunyuan / FlashVDM Community lisanslıdır (AB, Birleşik
+Krallık ve Güney Kore'de geçersiz). photo2avatar bu kodu kullanmaz: `photo2avatar/backends/tsg` ağları,
+örnekleyiciyi ve yüzey çıkarımını makaleden, MIT ağırlıkların ayar ve tensör adlarından ve orijinal modüllerin
+kara kutu olarak gözlenen giriş/çıkışlarından yola çıkarak yeniden yazar (orijinal kaynaktan değil). Aynı
+görüntü ve tohumla her adım orijinalle fp16 hassasiyetinde (~1e-3) aynı; 50 adımda farklar büyür ve son
+şekiller boyutlarının ~%0,4'ü kadar ayrışır. Bu bir mühendislik notudur, hukuki görüş değildir.
 
 Diğer modeller ve varlıklar: BiRefNet (MIT), MediaPipe (Apache-2.0), MakeHuman / MPFB varlıkları (CC0),
 TalkingHead'in MPFB iskeleti ve ağırlıkları (CC0, Mika Suominen; kemik eksen tablosu MIT lisanslı eklentiden

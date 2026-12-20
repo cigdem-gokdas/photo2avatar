@@ -18,14 +18,14 @@ class BackendSpec:
     vram_gb: int                     # rough minimum to generate the shape locally
     texture_vram_gb: int | None      # rough minimum for its own texturing stage, if it has one
     license: str                     # of the weights
-    code_license: str                # of the inference code we download and run
+    code_license: str                # of the inference code that runs
     license_note: str = ""
 
 
 BACKENDS: dict[str, BackendSpec] = {
     "triposg": BackendSpec(
-        "triposg", "TripoSG", "shape", 8, None, "MIT", "partly Tencent Hunyuan / FlashVDM Community",
-        "inference code not licensed for use in the EU, the UK or South Korea",
+        "triposg", "TripoSG", "shape", 8, None, "MIT", "MIT (photo2avatar's own implementation)",
+        "weights by VAST-AI (MIT); networks and sampler reimplemented in photo2avatar",
     ),
     "hunyuan": BackendSpec(
         "hunyuan", "Hunyuan3D-2.1", "shape + PBR texture", 10, 21, "Tencent Hunyuan Community",

@@ -163,14 +163,14 @@ def check_torch() -> Check:
 
 
 def check_triposg() -> Check:
-    missing = [m for m in ("torch", "diffusers", "diso", "trimesh") if importlib.util.find_spec(m) is None]
+    missing = [m for m in ("torch", "transformers", "diso", "trimesh") if importlib.util.find_spec(m) is None]
     if missing:
         return Check("TripoSG", WARN, f"packages missing: {', '.join(missing)}",
                      "Install the backend: `uv sync --extra triposg` in a clone (needs the CUDA toolkit to "
                      "compile diso).")
     from .backends import triposg
 
-    cached = (triposg.weights_dir() / ".complete").exists() and (triposg.code_dir() / ".complete").exists()
+    cached = (triposg.weights_dir() / ".complete").exists()
     return Check("TripoSG", OK, "installed, " + ("weights cached" if cached else "weights download on first run "
                                                  "(~7.5 GB)"))
 

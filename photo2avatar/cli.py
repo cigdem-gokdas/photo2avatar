@@ -46,11 +46,18 @@ def cmd_build(args: argparse.Namespace) -> int:
     from .backends import BACKENDS
     from .prep import PrepError, prepare
 
-    if args.backend != "triposg" or args.where != "local":
-        return _not_yet(f"build --backend {args.backend} --where {args.where}")
-    if importlib.util.find_spec("torch") is None:
+    local = args.where == "local"
+    if local and args.backend != "triposg":
+        print(f"photo2avatar build: {args.backend} runs only on Hugging Face here: add `--where hf`",
+              file=sys.stderr)
+        return 1
+    if local and importlib.util.find_spec("torch") is None:
         print("photo2avatar build: the TripoSG backend needs extra packages: "
               "pip install 'photo2avatar[triposg]'", file=sys.stderr)
+        return 1
+    if not local and importlib.util.find_spec("gradio_client") is None:
+        print("photo2avatar build: `--where hf` needs gradio_client: pip install 'photo2avatar[hf]'",
+              file=sys.stderr)
         return 1
     out = Path(args.out) if args.out else default_out(args.image)
     print(f"[1/6] preparing {args.image}")
@@ -63,11 +70,27 @@ def cmd_build(args: argparse.Namespace) -> int:
         print(f"  warning: {w}", file=sys.stderr)
     from .backends import triposg
 
-    print(f"[2/6] generating the shape with TripoSG (seed {args.seed})\n  note: {BACKENDS['triposg'].license_note}")
-    g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps,
-                         decoder=args.decoder)
-    triposg.unload()
-    print(f"  {g.faces:,} faces in {g.seconds:.0f} s ({g.decoder} decoder, peak VRAM {g.peak_vram_gb:.1f} GB)")
+    spec = BACKENDS[args.backend]
+    print(f"[2/6] generating the shape with {spec.title} ({'this GPU' if local else 'Hugging Face Space'}, "
+          f"seed {args.seed})\n  note: {spec.license_note or spec.license}")
+    if local:
+        g = triposg.generate(out / "prep" / "person.png", out / "triposg", seed=args.seed, steps=args.steps)
+        triposg.unload()
+        print(f"  {g.faces:,} faces in {g.seconds:.0f} s ({g.field_queries / 1e6:.1f} M field queries, "
+              f"peak VRAM {g.peak_vram_gb:.1f} GB)")
+    else:
+        from .backends import hf_space
+
+        print("  the prepared photo is uploaded to the model's public demo Space")
+        cond = out / args.backend / "condition.png"
+        cond.parent.mkdir(parents=True, exist_ok=True)
+        triposg.condition_image(out / "prep" / "person.png").save(cond)
+        try:
+            g = hf_space.generate(cond, out / args.backend, args.backend, seed=args.seed)
+        except Exception as e:  # noqa: BLE001 - quota, queue and Space errors all end the build the same way
+            print(f"photo2avatar build: {hf_space.SPACES[args.backend]}: {e}", file=sys.stderr)
+            return 1
+        print(f"  {g.faces:,} faces in {g.seconds:.0f} s (orientation found, face score {g.orientation_score})")
     print("[3/6] clean-up, metric scale, UVs and texture from the photo")
     from .blender import BlenderError, render_views
     from .post import postprocess
@@ -105,7 +128,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         shutil.copy(out / "avatar" / "avatar.glb", final)
     print(f"  {final.stat().st_size / 1e6:.1f} MB")
     print("[6/6] rendering previews")
-    for mesh, png, tex in ((g.mesh, out / "triposg" / "views.png", False),
+    for mesh, png, tex in ((g.mesh, Path(g.mesh).parent / "views.png", False),
                            (out / "statue" / "statue.glb", out / "statue" / "views.png", True),
                            (out / "avatar" / "avatar.glb", out / "avatar" / "views.png", True)):
         try:
@@ -157,12 +180,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("-o", "--out", help="output folder (default: out/<image name>)")
     b.add_argument("--backend", choices=sorted(BACKENDS), default=DEFAULT_BACKEND,
                    help=f"3D generation backend (default: {DEFAULT_BACKEND})")
-    b.add_argument("--where", choices=["local", "hf", "colab"], default="local",
-                   help="where the backend runs (default: local)")
+    b.add_argument("--where", choices=["local", "hf"], default="local",
+                   help="where the shape is generated: this GPU or the model's Hugging Face Space (default: local;"
+                        " for Colab see notebooks/colab.ipynb)")
     b.add_argument("--seed", type=int, default=42)
     b.add_argument("--steps", type=int, default=50, help="diffusion steps (default: 50)")
-    b.add_argument("--decoder", choices=["auto", "flash", "hierarchical"], default="auto",
-                   help="surface extraction: flash is faster but needs ~9 GB VRAM (default: auto)")
     b.add_argument("--faces", type=int, default=60000, help="triangles in the final mesh (default: 60000)")
     b.add_argument("--texture", type=int, default=2048, help="texture size in pixels (default: 2048)")
     b.set_defaults(func=cmd_build)

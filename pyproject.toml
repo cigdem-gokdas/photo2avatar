@@ -35,21 +35,18 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# TripoSG's own code is not on PyPI: photo2avatar downloads it on first run (see backends/triposg.py)
+# TripoSG networks are photo2avatar's own (backends/tsg); only the MIT weights are downloaded on first run
 triposg = [
     "torch==2.9.1",
-    "diffusers>=0.32,<0.34",
     "transformers>=4.48,<4.53",
     "huggingface_hub>=0.27",
-    "accelerate>=1.2",
-    "einops",
+    "safetensors>=0.4",
     "trimesh>=4.5",
-    "omegaconf",
-    "scikit-image",
-    "jaxtyping",
-    "typeguard",
     "diso>=0.1.4",
 ]
+
+# remote generation on Hugging Face Spaces (`--where hf`)
+hf = ["gradio_client>=1.5", "trimesh>=4.5"]
 
 [project.urls]
 Homepage = "https://github.com/cigdem-gokdas/photo2avatar"

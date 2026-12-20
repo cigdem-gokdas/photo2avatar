@@ -121,3 +121,39 @@
 - TalkingHead's "F" body poses sway the hips sideways, which pushes a bust out of the frame; the "M"
   poses and the head camera suit a bust. Its own MPFB sample is framed off-centre the same way.
 - Checked headless: page loads, Turkish text drives the avatar, no console errors or warnings.
+
+## Milestone 7: own TripoSG implementation, Colab and Hugging Face runners
+
+- `backends/tsg`: TripoSG's DiT, the decoding half of its VAE, the rectified-flow sampler and the surface
+  extraction, written for photo2avatar (MIT). Sources: the paper, the MIT checkpoint's configs and tensor
+  names/shapes, and the original modules run as black boxes (inputs and outputs recorded with hooks); the
+  Tencent-licensed source files were not read. What the observations settled:
+  - time: a 2048-d sin|cos embedding (no frequency shift), an MLP with exact GELU, prepended as a token;
+  - attention: per head, q, k and v are consecutive slices of the concatenated projections (k|v for cross
+    attention), RMSNorm on q and k per head; the naive head split was 95% off;
+  - long skips: `skip_linear(cat[skip, x])` then LayerNorm, blocks 11-20;
+  - sampler: t from 1000 to 0 in equal steps, `x += (t - t_next)/1000 * v`, guidance against all-zero image
+    features, uncond first;
+  - decoder: xyz, then sin and cos of xyz * 2^k (x-major); its head predicts minus the field.
+  Each step matches the original to fp16 precision (~4e-4 relative per call; starting noise and DINOv2
+  features bit-identical); over 50 steps at guidance 7 the differences grow chaotically (latents 18% apart,
+  meshes 0.4% of their size).
+- Extraction: field on a 129^3 grid, then twice: interpolate up, re-evaluate only near the surface, then
+  marching cubes (diso) at 513^3. "Near" first meant a sign change among a cell's corners: a shirt that is
+  a thin layer over the body slipped between coarse samples and left rectangular holes in the chest. Cells
+  with any corner closer than 2 to zero are now refined too (6% more queries). 8-10 M queries, ~10 s,
+  3.4 GB VRAM peak; the build's peak RAM went from 6.4 to ~5.5 GB, and `diffusers` and five other
+  packages left the dependencies.
+- `--where hf`: TripoSG, TRELLIS and Hunyuan3D-2.1 through their public Spaces (`gradio_client`); only the
+  shape is used. Axes differ per Space and change between revisions, so the mesh is oriented by trying the
+  24 axis-aligned rotations on a numpy splat render (back faces culled, splat size from edge length) and
+  keeping the one where MediaPipe finds an upright, frontal face: recovered every hidden rotation in tests,
+  also on a 60k-face mesh, in 7-10 s. The Spaces themselves could not be tested to the end: anonymous
+  ZeroGPU quota ran out, Hunyuan had no free GPU; needs an HF token.
+- Colab: `scripts/setup_colab.sh` (uv, apt libraries, `uv sync`, Blender 4.5 tarball, MPFB extension, its
+  CC0 packs, Node.js) and `notebooks/colab.ipynb`. The pack zips' layout was checked; the script itself has
+  not run on Colab yet.
+- Review fixes (from an independent review pass): viewer static files are a whitelist (a request line
+  without a leading slash could reach files under `/`), Host header check against DNS rebinding, speech
+  restarts cleanly, compression timeout no longer crashes the build, NaN barycentrics from zero-area
+  triangles are skipped.

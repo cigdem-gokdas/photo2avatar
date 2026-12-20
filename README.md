@@ -2,8 +2,8 @@
 
 **One photo in, a rigged, talking 3D avatar out.**
 
-> Status: early development. `build` goes from one photo to a GLB that talks and blinks in TalkingHead;
-> the viewer, more backends and the Claude Code plugin are next.
+> Status: early development. `build` goes from one photo to a GLB that talks and blinks in TalkingHead,
+> `view` shows it talking in Turkish or English; the Claude Code plugin is next.
 
 Open image-to-3D models (TripoSG, Hunyuan3D, TRELLIS) produce a good-looking *statue*: no skeleton,
 no facial expressions, no way to speak. photo2avatar turns that statue into an avatar you can use:
@@ -19,14 +19,25 @@ photo2avatar view out/selfie       # photo | statue | talking avatar in the brow
 
 ## Backends and licenses
 
-photo2avatar itself is MIT. Each backend's model weights and inference code are **downloaded on first use,
-not shipped here**, and keep their own licenses. Check them before you use the output:
+photo2avatar itself is MIT. Model weights are **downloaded on first use, not shipped here**, and keep their own
+licenses. Check them before you use the output:
 
 | Backend | Output | VRAM (approx.) | Weights | Inference code |
 |---|---|---|---|---|
-| **TripoSG** (default) | shape | 8 GB | MIT | partly under the Tencent Hunyuan / FlashVDM Community Licenses: **not licensed in the EU, the UK or South Korea**; downloaded separately on first run |
-| Hunyuan3D-2.1 | shape + PBR texture | 10 GB shape, 21 GB texture | Tencent Hunyuan Community: **not licensed in the EU, the UK or South Korea** | same |
-| TRELLIS | shape + texture | 16 GB | MIT | MIT |
+| **TripoSG** (default) | shape | 8 GB | MIT | **photo2avatar's own (MIT)**: an independent implementation, see below |
+| Hunyuan3D-2.1 (`--where hf` only) | shape + PBR texture | 10 GB shape, 21 GB texture | Tencent Hunyuan Community: **not licensed in the EU, the UK or South Korea** | same, runs on the authors' Space |
+| TRELLIS (`--where hf` only) | shape + texture | 16 GB | MIT | MIT, runs on the community Space |
+
+Only the shape is taken from any backend: the texture always comes from your photo.
+
+TripoSG's published inference code is partly under the Tencent Hunyuan / FlashVDM Community Licenses, which
+do not apply in the EU, the UK or South Korea. photo2avatar does not use it: `photo2avatar/backends/tsg` is
+its own implementation of the networks, the sampler and the surface extraction, written from the paper
+([arXiv:2502.06608](https://arxiv.org/abs/2502.06608)), the configs and tensor names of the MIT weights, and
+the inputs and outputs of the original modules observed as black boxes (not from the original source). On
+the same image and seed each denoising step agrees with the original to fp16 precision (~1e-3); over 50
+steps with guidance 7 the rounding differences grow, and the final shapes differ by about 0.4% of their
+size. This is an engineering note, not legal advice.
 
 Other models and assets: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter (Apache-2.0),
 MakeHuman / MPFB assets (CC0), TalkingHead's MPFB rig and weights (CC0, by Mika Suominen; its bone axis
@@ -64,9 +75,10 @@ photo2avatar build selfie.jpg      # prep -> TripoSG -> clean-up + texture -> ou
    a clay render of the mesh and a local warp moves the photo's features onto the geometry's.
 4. `post.json` keeps the photo-mesh projection and the 478 face landmarks in 3D for the face rig.
 
-On an 8 GB card a full build takes about 3 minutes; generation peaks at 4.4 GB of VRAM: the transformer leaves the GPU
-before surface extraction, and below 12 GB the hierarchical extractor replaces the faster flash one (which
-peaks above 8 GB). Weights are converted to fp16 once after download (3.8 GB on disk).
+On an 8 GB card a full build takes about 3 minutes and peaks at 3.4 GB of VRAM and ~5.5 GB of RAM: each
+network sits on the GPU only while it runs, and the surface is extracted coarse to fine (a 129³ grid, then
+refined to 513³ only near the surface: ~9 M decoder queries instead of 135 M). Weights are converted to
+fp16 once after download (3.8 GB on disk).
 
 ## Face rig and skeleton
 
@@ -130,13 +142,32 @@ Linux with an NVIDIA GPU, the CUDA toolkit (`nvcc`, to compile `diso`) and [uv](
 
 ```bash
 git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
-uv sync --extra triposg            # torch, diffusers, diso ... ; TripoSG code + weights come on first run
+uv sync --extra triposg            # torch, transformers, diso ... ; TripoSG weights (MIT) come on first run
 uv run photo2avatar doctor
 ```
 
 `doctor` checks the GPU and which backends fit in its VRAM, the CUDA toolkit, PyTorch, Blender 4.2+,
 ONNX Runtime on CUDA, the MPFB extension with its CC0 asset packs, Node.js, ffmpeg, free disk space and RAM, and says how to fix
 anything that is missing.
+
+## No big GPU?
+
+**Colab**: [notebooks/colab.ipynb](notebooks/colab.ipynb) sets up a free T4 runtime
+(`scripts/setup_colab.sh`: uv, Blender, MPFB and its CC0 assets, Node.js), builds the avatar from an
+uploaded photo and hands you the GLB.
+
+**Hugging Face Spaces** (experimental): generate only the shape on the model's public demo Space, run the
+rest locally (Blender and a small GPU or none for MediaPipe):
+
+```bash
+uv sync --extra hf
+HF_TOKEN=hf_... uv run photo2avatar build selfie.jpg --where hf --backend trellis   # or triposg, hunyuan
+```
+
+This **uploads the prepared photo** to a third-party service. Anonymous ZeroGPU quota is a few minutes a
+day; a free Hugging Face token gives more. Each Space exports in its own axes: the mesh is turned into
+TripoSG's frame by trying the 24 axis-aligned rotations on a quick clay render and keeping the one where
+MediaPipe finds an upright, frontal face.
 
 ## License
 
