@@ -74,3 +74,29 @@ def test_compress_without_node_copies(tmp_path, monkeypatch):
     src.write_bytes(b"glTF")
     assert export.compress(src, tmp_path / "b.glb") is False
     assert (tmp_path / "b.glb").read_bytes() == b"glTF"
+
+
+def test_motions_on_the_template():
+    """idle/wave/turn on the template rig (needs Blender and the downloaded template; skipped otherwise)."""
+    import json
+    from pathlib import Path
+
+    from photo2avatar import blender
+    from photo2avatar.doctor import find_blender
+    from photo2avatar.rig.template import template_dir
+
+    blend = template_dir() / "template.blend"
+    if not find_blender() or not blend.exists():
+        pytest.skip("needs Blender and the template")
+    here = Path(__file__).resolve().parent
+    import subprocess
+    out = subprocess.run([find_blender(), "-b", str(blend), "-P", str(here / "blender" / "check_motions.py"), "--",
+                          str(Path(blender.__file__).parent / "motions.py")], capture_output=True, text=True,
+                         timeout=600).stdout
+    line = next(x for x in out.splitlines() if x.startswith("RESULT "))
+    r = json.loads(line[7:])
+    assert r["made"] == ["idle", "wave", "turn"]
+    assert r["hand_above_head"] > 0.05                        # the waving hand is up
+    assert r["hips_forward_y"] > 0.9                          # halfway through the turn the hips face backwards
+    assert r["tracks"]["wave"] == ["Head", "RightArm", "RightForeArm", "RightHand", "RightShoulder", "Spine2"]
+    assert "LeftArm" not in r["tracks"]["turn"]               # a clip animates only its own bones

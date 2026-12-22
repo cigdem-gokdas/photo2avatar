@@ -80,6 +80,18 @@ def _ry(a):
     return Matrix.Rotation(a, 3, "Y")
 
 
+def _fcurves(act):
+    """An action's F-curves: the legacy list, or those of its layered channel bags (Blender 4.4+, 5.x)."""
+    if getattr(act, "fcurves", None) is not None and len(act.fcurves):
+        return list(act.fcurves)
+    out = []
+    for layer in getattr(act, "layers", []):
+        for strip in layer.strips:
+            for bag in getattr(strip, "channelbags", []):
+                out += list(bag.fcurves)
+    return out
+
+
 def _key(rig, action_name, frames: dict, loop=False):
     """frames: frame -> {bone: local quaternion}. Writes one action and parks it on an NLA track so the
     glTF exporter writes it as its own animation."""
@@ -96,7 +108,7 @@ def _key(rig, action_name, frames: dict, loop=False):
             pb = rig.pose.bones[name]
             pb.rotation_quaternion = q
             pb.keyframe_insert("rotation_quaternion", frame=f, group=name)
-    for fc in act.fcurves if hasattr(act, "fcurves") else []:
+    for fc in _fcurves(act):
         for kp in fc.keyframe_points:
             kp.interpolation = "BEZIER"
     act.use_fake_user = True
