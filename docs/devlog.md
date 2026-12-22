@@ -224,3 +224,19 @@
 - Checks: `scripts/talkinghead_check --full` (skin stretch, feet on the floor, hands attached, per gesture)
   and `scripts/threejs_check` (plain three.js, no TalkingHead) pass on all four full-body examples and the
   busts. The viewer now rebuilds TalkingHead's base poses after scaling the hips, or the scaling had no effect.
+
+## Motions: our own clips in the GLB
+
+- `photo2avatar/blender/motions.py` writes `idle`, `wave` and `turn` as glTF animations. Poses are given as
+  world directions (the hand up, the palm to the front, the thumb towards the body's middle) and solved into
+  local bone rotations in Blender, so they fit each avatar's proportions; the turn rotates the hips and adds
+  alternating steps. The exporter is told to drop constant channels, so a clip animates only its own bones
+  (otherwise every bone was baked and the clip froze the rest of the body in players that layer it).
+- TalkingHead plays clips through a three.js mixer, but the mixer only writes a value when it changed since
+  the last frame and TalkingHead rewrites every bone from its pose each frame: the held upper arm of the wave
+  sank back into the standing pose. The viewer writes the clip's current values again in TalkingHead's
+  `update` hook, after the mixer.
+- Checks: `scripts/threejs_check` plays the clips with a plain mixer (the waving hand above the head, the
+  hips facing backwards halfway through the turn) and all avatars pass; the TalkingHead checks still pass.
+- README media (GIF, stills, before/after) are now made by `scripts/readme_media`, with the camera at eye
+  height so the avatars look at the viewer.

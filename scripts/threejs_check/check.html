@@ -7,7 +7,8 @@
 <style>body{margin:0}</style></head><body>
 <script type="module">
 // Plain three.js check of an avatar GLB: Mixamo skeleton, 52 ARKit + 15 Oculus morphs on one face mesh,
-// morphs move vertices, and rotating LeftArm moves skinned vertices. Results land in window.result.
+// morphs move vertices, rotating LeftArm moves skinned vertices, and the GLB's own clips (wave, turn) move
+// the right bones. Results land in window.result.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
@@ -32,7 +33,7 @@ try {
   const root = gltf.scene;
   const bones = new Map(), skinned = [], morphMeshes = [];
   root.traverse(o => {
-    if (o.isBone) bones.set(o.name, o);
+    if (o.isBone) { bones.set(o.name, o); o.userData.rest = o.quaternion.clone(); }
     if (o.isSkinnedMesh) skinned.push(o);
     if (o.morphTargetDictionary) morphMeshes.push(o);
   });
@@ -78,6 +79,36 @@ try {
     for (let i = 0; i < before.length; i += 3) { const d = Math.hypot(before[i]-after[i], before[i+1]-after[i+1], before[i+2]-after[i+2]); mx = Math.max(mx, d); if (d > 0.0005) moved++; }
     result.morphMove = { max: +mx.toFixed(4), movedOver0_5mm: moved };
   }
+
+  // our own clips (idle, and wave / turn for full bodies) with a plain AnimationMixer: the raised hand ends up
+  // above the head in "wave", the hips face backwards halfway through "turn"
+  const beforeClips = skinnedPositions();
+  result.animations = gltf.animations.map(a => `${a.name} ${a.duration.toFixed(1)}s ${a.tracks.length} tracks`);
+  const clipAt = (name, t) => {
+    const clip = gltf.animations.find(a => a.name === name);
+    if (!clip) return false;
+    const mixer = new THREE.AnimationMixer(root);
+    mixer.clipAction(clip).play();
+    mixer.setTime(t);
+    root.updateMatrixWorld(true);
+    return mixer;
+  };
+  const wp = n => bones.get(n)?.getWorldPosition(new THREE.Vector3());
+  let m = clipAt("wave", 1.0);
+  if (m) {
+    result.waveHandAboveHead = +(wp("RightHand").y - wp("Head").y).toFixed(3);
+    m.stopAllAction(); m.uncacheRoot(root);
+  }
+  m = clipAt("turn", 2.0);
+  if (m) {
+    const f = new THREE.Vector3(0, 0, 1).applyQuaternion(bones.get("Hips").getWorldQuaternion(new THREE.Quaternion()));
+    const r0 = new THREE.Vector3(0, 0, 1).applyQuaternion(bones.get("Hips").parent.getWorldQuaternion(new THREE.Quaternion()));
+    result.turnHalfway = +f.angleTo(r0).toFixed(2);       // radians, about pi when facing backwards
+    m.stopAllAction(); m.uncacheRoot(root);
+  }
+  root.traverse(o => { if (o.isBone && o.userData.rest) o.quaternion.copy(o.userData.rest); });
+  root.updateMatrixWorld(true);
+  result.restAfterClips = maxMove(beforeClips, skinnedPositions()).max;
 
   // arm: rotate LeftArm 60 degrees about its local X axis
   const arm = bones.get("LeftArm");

@@ -189,6 +189,18 @@ installed) while TalkingHead moves the lips from estimated word timings, or pick
 lips follow the typed text over its length. The page loads three.js and TalkingHead from jsDelivr; the
 server only hands out the three files it shows.
 
+### Motions
+
+Every avatar carries its own animations inside the GLB, made in Blender for that avatar's proportions:
+`idle` (breathing and a slight sway) for all, and `wave` (right hand up, palm forward, three waves) and
+`turn` (a full turn in place on small steps) for full bodies. They are ordinary glTF animations, so three.js
+(`AnimationMixer`), model-viewer, Blender or a game engine play them as they are; only the bones a motion needs
+are animated. The viewer's motion menu plays them in TalkingHead next to its own gestures (hand up, thumbs up,
+shrug, namaste). To play one in your own TalkingHead page, register the clip in its animation cache and call
+`playAnimation`; then, after the mixer, write the clip's values again in TalkingHead's `update` hook, since
+three.js's mixer skips values that did not change and TalkingHead rewrites every bone from its pose each frame
+(see `playClip` in `photo2avatar/viewer/viewer.js`). `scripts/threejs_check` checks the clips in plain three.js.
+
 ## Install
 
 Linux with an NVIDIA GPU, the CUDA toolkit (`nvcc`, to compile `diso`) and [uv](https://docs.astral.sh/uv/):

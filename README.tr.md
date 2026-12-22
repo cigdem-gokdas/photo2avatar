@@ -40,6 +40,14 @@ hareketi. Ayrıntılar İngilizce README'de.
 
 ![Tam boy fotoğraflar ve TalkingHead'deki avatarları](examples/full_body.jpg)
 
+## Hareketler
+
+Her avatarın GLB dosyasında kendi animasyonları var, Blender'da o avatarın ölçülerine göre üretilir: herkes
+için `idle` (nefes ve hafif salınım), tam vücutlar için `wave` (sağ el yukarıda, avuç önde, el sallama) ve
+`turn` (küçük adımlarla kendi etrafında bir tur). Bunlar sıradan glTF animasyonları: three.js, model-viewer,
+Blender ya da bir oyun motoru doğrudan oynatır. Görüntüleyicideki hareket menüsü bunları TalkingHead içinde,
+onun kendi jestlerinin yanında oynatır.
+
 ## Arka uçlar ve lisanslar
 
 photo2avatar'ın kendisi MIT lisanslıdır. Model ağırlıkları bu repoda **yoktur**, ilk çalıştırmada ayrıca iner

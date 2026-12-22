@@ -7,7 +7,9 @@ deltas and bone positions in glTF coordinates), keep (body vertices to keep), he
 shell (glb), axes (TalkingHead bone axes), weights (bone heights for the shell), out (glb).
 """
 
+import importlib.util
 import json
+import os
 import sys
 
 import bpy
@@ -566,13 +568,30 @@ def main():
     export(p)
 
 
+def add_motions(p):
+    """Our own animations (motions.py, next to this file) into the GLB; `motions: false` in params skips them."""
+    if p.get("motions") is False:
+        return []
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("p2a_motions", os.path.join(here, "motions.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    made = mod.add_motions(bpy.data.objects["Armature"], bool(p.get("full")))
+    print("MOTIONS", made)
+    return made
+
+
 def export(p):
+    made = add_motions(p)
     for o in bpy.context.scene.objects:
         o.select_set(True)
     bpy.ops.export_scene.gltf(
-        filepath=p["out"], export_format="GLB", use_selection=False, export_animations=False,
+        filepath=p["out"], export_format="GLB", use_selection=False,
         export_skins=True, export_morph=True, export_morph_normal=False, export_morph_tangent=False,
         export_yup=True, export_texcoords=True, export_normals=True, export_tangents=False,
+        export_animations=bool(made), export_animation_mode="NLA_TRACKS", export_force_sampling=True,
+        export_frame_step=2, export_anim_single_armature=True, export_morph_animation=False,
+        export_optimize_animation_size=True, export_optimize_animation_keep_anim_armature=False,
         export_image_format="AUTO", export_extras=False, export_def_bones=False, export_apply=False)
     if p.get("blend"):
         bpy.ops.wm.save_as_mainfile(filepath=p["blend"])

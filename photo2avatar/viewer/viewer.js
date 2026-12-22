@@ -89,6 +89,50 @@ try {
 if (full) $("view").value = "full";
 $("view").addEventListener("change", () => head.setView($("view").value));
 
+// --- motions: our own clips inside the GLB (idle, wave, turn), plus TalkingHead's gestures for full bodies --
+// TalkingHead plays clips through its own mixer (playAnimation); a clip registered in its cache under a key
+// plays without loading a file. The pose is left empty, so TalkingHead's standing pose stays underneath.
+// three.js's mixer writes a value only when it changed since the last frame, while TalkingHead rewrites every
+// bone from its pose each frame: a held value (the raised upper arm while the forearm waves) would sink back
+// into TalkingHead's pose. So after the mixer, the clip's current values are written again.
+let playing = null;                                      // { clip, tracks: [[object, property, interpolant]] }
+function playClip(name) {
+  const clip = (head.animations || []).find(a => a.name === name);
+  if (!clip) return false;
+  const key = `glb:${name}`;
+  if (!head.animClips.find(x => x.url === `${key}-0`)) head.animClips.push({ url: `${key}-0`, clip, pose: { props: {} } });
+  head.playAnimation(key, null, clip.duration, 0);
+  playing = { clip, tracks: clip.tracks.map(t => {
+    const [bone, prop] = t.name.split(".");
+    return [head.armature.getObjectByName(bone), prop, t.createInterpolant()];
+  }).filter(([o]) => o) };
+  return true;
+}
+const q = new THREE.Quaternion();
+head.opt.update = () => {
+  const action = playing && head.mixer?.existingAction(playing.clip);
+  if (!action) { playing = null; return; }
+  const w = action.getEffectiveWeight();
+  for (const [o, prop, interp] of playing.tracks) {
+    const v = interp.evaluate(action.time);
+    if (prop === "quaternion") o.quaternion.slerp(q.fromArray(v), w);
+    else if (prop === "position") o.position.lerp(new THREE.Vector3().fromArray(v), w);
+  }
+};
+const GESTURES = full ? ["handup", "thumbup", "shrug", "namaste"] : [];
+const clips = (head.animations || []).map(a => a.name).filter(n => n !== "idle");
+state.motions = [...clips, ...GESTURES];
+if (state.motions.length) {
+  for (const n of state.motions) $("motion").add(new Option(GESTURES.includes(n) ? `${n} (gesture)` : n, n));
+  $("motion").hidden = $("play").hidden = false;
+  $("play").addEventListener("click", () => state.play($("motion").value));
+}
+state.play = name => {
+  if (clips.includes(name)) return playClip(name);
+  if (GESTURES.includes(name)) { head.stopAnimation(); head.playGesture(name, 3); return true; }
+  return false;
+};
+
 // Word timings: syllables (vowel groups) at a speaking pace, stretched to the audio when its length is known.
 function timings(text, lang, totalMs = null) {
   const words = text.replace(/[^\p{L}\p{N}'\s-]/gu, " ").split(/\s+/).filter(Boolean);

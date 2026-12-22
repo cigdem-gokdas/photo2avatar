@@ -1,0 +1,214 @@
+"""Our own motions, written into the avatar's GLB as glTF animations (runs inside Blender, after assemble.py
+has made the A-pose the rest pose).
+
+Poses are given as world directions (Blender frame: z up, the avatar faces -y, its right side is -x) and
+solved into local bone rotations here, so they fit every avatar's proportions. Only the bones a motion
+needs get tracks: players such as TalkingHead keep driving the rest (breathing, eyes, the other arm).
+
+    idle  (4 s loop)  breathing and a slight sway, for players without their own idle
+    wave  (3 s)       full body: the right hand up, palm forward, waving
+    turn  (4 s)       full body: a full turn in place on small steps
+"""
+
+import math
+
+import bpy
+from mathutils import Matrix, Quaternion, Vector
+
+FPS = 24
+
+
+def _basis(d, a):
+    d = d.normalized()
+    a = (a - d * a.dot(d)).normalized()
+    return Matrix((d, a, d.cross(a))).transposed()
+
+
+def _rest(rig):
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1, 0, 0, 0)
+        pb.location = (0, 0, 0)
+        pb.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+
+
+def _across(rig, side):
+    """Rest-pose vector across the palm, from the little finger to the index finger (thumb side)."""
+    b = rig.data.bones
+    return b[side + "HandIndex1"].head_local - b[side + "HandPinky1"].head_local
+
+
+def solve(rig, targets: dict) -> dict:
+    """targets: bone -> ("rot", 3x3 world rotation applied to the bone's rest orientation) or
+    ("aim", direction, across-or-None). Bones are solved parent first; returns bone -> local quaternion."""
+    _rest(rig)
+    out = {}
+    order = [b.name for b in rig.data.bones if b.name in targets]     # bones are listed parent first
+    for name in order:
+        b, pb = rig.data.bones[name], rig.pose.bones[name]
+        rest = b.matrix_local.to_3x3()
+        kind, *args = targets[name]
+        if kind == "rot":
+            R = args[0]
+        else:
+            d1, a1 = args
+            d0 = b.tail_local - b.head_local
+            if a1 is None:
+                R = d0.rotation_difference(d1).to_matrix()
+            else:
+                side = "Left" if name.startswith("Left") else "Right"
+                R = _basis(d1, a1) @ _basis(d0, _across(rig, side)).inverted()
+        pb.matrix = Matrix.Translation(pb.head.copy()) @ (R @ rest).to_4x4()
+        bpy.context.view_layer.update()
+        pb.location = (0, 0, 0)
+        out[name] = pb.rotation_quaternion.copy()
+        bpy.context.view_layer.update()
+    _rest(rig)
+    return out
+
+
+def _rx(a):
+    return Matrix.Rotation(a, 3, "X")
+
+
+def _rz(a):
+    return Matrix.Rotation(a, 3, "Z")
+
+
+def _ry(a):
+    return Matrix.Rotation(a, 3, "Y")
+
+
+def _key(rig, action_name, frames: dict, loop=False):
+    """frames: frame -> {bone: local quaternion}. Writes one action and parks it on an NLA track so the
+    glTF exporter writes it as its own animation."""
+    ad = rig.animation_data or rig.animation_data_create()
+    act = bpy.data.actions.new(action_name)
+    ad.action = act
+    prev = {}
+    for f in sorted(frames):
+        for name, q in frames[f].items():
+            q = q.copy()
+            if name in prev and prev[name].dot(q) < 0:      # same rotation, nearer sign: no spin on the way
+                q.negate()
+            prev[name] = q
+            pb = rig.pose.bones[name]
+            pb.rotation_quaternion = q
+            pb.keyframe_insert("rotation_quaternion", frame=f, group=name)
+    for fc in act.fcurves if hasattr(act, "fcurves") else []:
+        for kp in fc.keyframe_points:
+            kp.interpolation = "BEZIER"
+    act.use_fake_user = True
+    track = ad.nla_tracks.new()
+    track.name = action_name
+    track.strips.new(action_name, int(min(frames)), act)
+    track.mute = True
+    ad.action = None
+    _rest(rig)
+    return act
+
+
+def _blend(a: dict, b: dict, t: float) -> dict:
+    """Slerp each bone from pose a to pose b (missing bones are at rest)."""
+    out = {}
+    for name in set(a) | set(b):
+        qa, qb = a.get(name, Quaternion()), b.get(name, Quaternion())
+        out[name] = qa.slerp(qb, t)
+    return out
+
+
+def idle(rig):
+    bones = rig.data.bones
+    up = {n: ("rot", _rx(a)) for n, a in (("Spine1", -0.018), ("Spine2", -0.03), ("Neck", -0.012)) if n in bones}
+    sway_l = {n: ("rot", _ry(0.012) @ _rx(-0.01)) for n in ("Spine",) if n in bones}
+    inhale, lean = solve(rig, up), solve(rig, sway_l)
+    frames = {}
+    n = 4 * FPS
+    for f in range(0, n + 1, 4):
+        breath = 0.5 - 0.5 * math.cos(2 * math.pi * f / (n / 2))      # two breaths per loop
+        sway = math.sin(2 * math.pi * f / n)
+        pose = _blend({}, inhale, breath)
+        for k, q in lean.items():
+            pose[k] = (Quaternion().slerp(q, abs(sway)) if sway >= 0 else Quaternion().slerp(q.inverted(), -sway))
+        frames[f] = pose
+    return _key(rig, "idle", frames, loop=True)
+
+
+def wave(rig):
+    """Right hand up, palm to the front, three waves from the elbow."""
+    arm_up = Vector((-0.82, -0.12, 0.45))
+    fore = Vector((0.12, -0.12, 1.0))
+    medial = Vector((1.0, 0.0, 0.0))                 # thumb side of the right hand points to the body's middle
+
+    def pose(swing):
+        R = Matrix.Rotation(swing, 3, "Y")         # swing the forearm in the body's plane
+        t = {"RightShoulder": ("rot", _ry(-0.12)),
+             "RightArm": ("aim", arm_up, None),
+             "RightForeArm": ("aim", R @ fore, R @ medial),
+             "RightHand": ("aim", R @ fore, R @ medial)}
+        if "Spine2" in rig.data.bones:
+            t = {"Spine2": ("rot", _ry(0.04))} | t
+        if "Head" in rig.data.bones:
+            t["Head"] = ("rot", _ry(0.06))
+        return solve(rig, t)
+
+    raised, out_, in_ = pose(0.0), pose(-0.32), pose(0.28)
+    names = set(raised) | set(out_) | set(in_)
+    rest = {n: Quaternion() for n in names}
+    frames = {0: rest, 12: raised}
+    f = 12
+    for _ in range(3):
+        frames[f + 7] = out_
+        frames[f + 14] = in_
+        f += 14
+    frames[f + 6] = raised
+    frames[f + 18] = rest
+    return _key(rig, "wave", frames)
+
+
+def turn(rig):
+    """A full turn to the left in place: the hips turn, the legs take small alternating steps."""
+    n, steps = 4 * FPS, 6
+    lift = {}
+    for side in ("Left", "Right"):
+        t = {side + "UpLeg": ("rot", _rx(-0.42)), side + "Leg": ("rot", _rx(0.32))}
+        if side + "Foot" in rig.data.bones:
+            t[side + "Foot"] = ("rot", _rx(0.12))
+        lift[side] = solve(rig, {k: v for k, v in t.items() if k in rig.data.bones})
+    frames = {}
+    step_len = n / steps
+    for f in range(0, n + 1, 2):
+        s = f / n
+        ang = 2 * math.pi * (s * s * (3 - 2 * s))           # ease in and out
+        pose = solve_hips(rig, ang)
+        k = int(f // step_len)
+        phase = (f - k * step_len) / step_len
+        h = math.sin(math.pi * phase) if 0 < f < n else 0.0
+        side = "Left" if k % 2 == 0 else "Right"
+        other = "Right" if side == "Left" else "Left"
+        for name, q in lift[side].items():
+            pose[name] = Quaternion().slerp(q, h)
+        for name in lift[other]:
+            pose[name] = Quaternion()
+        frames[f] = pose
+    return _key(rig, "turn", frames)
+
+
+_HIPS_REST = {}
+
+
+def solve_hips(rig, ang):
+    """Local rotation of the root bone for a turn by `ang` about the vertical (no solve needed: root)."""
+    rest = _HIPS_REST.setdefault(rig.name, rig.data.bones["Hips"].matrix_local.to_3x3())
+    q = (rest.inverted() @ _rz(ang) @ rest).to_quaternion()
+    return {"Hips": q}
+
+
+def add_motions(rig, full: bool) -> list[str]:
+    """Write the motions that suit the avatar; returns their names."""
+    made = [idle(rig).name]
+    if full:
+        made += [wave(rig).name, turn(rig).name]
+    _rest(rig)
+    return made

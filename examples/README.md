@@ -20,6 +20,9 @@ blender -b -P scripts/make_examples.py -- examples/inputs
 `full_body.jpg` is made with `scripts/make_full_body_figure.py` from the screenshots of
 `scripts/talkinghead_check/run.mjs --full`.
 
+`talking.gif`, `before_after.jpg` and `avatar/*.jpg` are regenerated from `out/NAME/avatar.glb` by
+`scripts/readme_media/` (usage at the top of `make_media.mjs`).
+
 `prep/*.jpg` are the previews from `photo2avatar prep`: the original, the cut-out after eye levelling and
 cropping, and the person-part labels with face landmarks.
 
