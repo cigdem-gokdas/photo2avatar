@@ -260,3 +260,15 @@ showed the arms stuck out at 45°. Idle, wave and turn now lower both arms to ha
 angle from vertical is the smallest that keeps the wrist 5 cm clear of the hips or skirt at that height,
 elbows slightly bent, palms to the thighs. The arms drift out a little with each breath; a held pose would
 be dropped by the glTF exporter, which leaves out channels that never change.
+
+## Eyes: closed lids cover the eye
+
+A review of blinks showed the iris through the closed lid on six of seven avatars. The eyeballs moved
+rigidly with the face fit while the lids followed the statue's surface; where that was flatter than the
+template, the eye sat in front of its own lid (the sclera also showed round the open eye). The eyes now
+follow their own lids (the opening and the ring around it) instead of everything near the eye's centre,
+which took in brows and fringes of hair. After the fit, each eye moves back until three quarters of the
+closing lid lies in front of it, and the lid is brought forward a little (at most 2.5 mm, in proportion
+to how far each vertex moves in the blink, so it stays smooth) for the rest. `rig.json` records both per
+eye. Still open: a creased closed lid on some faces (the fitted open lid, not the push), and faces the
+statue's hair covers (deren's fringe).

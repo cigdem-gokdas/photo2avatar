@@ -103,3 +103,14 @@ def test_motions_on_the_template():
     assert "Head" not in r["tracks"]["turn"]                  # a clip animates only its own bones
     assert r["hands_below_hips"] > 0.03                       # idle lowers the arms (A-pose: above the hips)
     assert r["hands_out"] > 0.12                              # ... beside the body, not into it
+
+
+def test_sphere_fit():
+    from photo2avatar.rig.fit import _sphere
+
+    rng = np.random.default_rng(0)
+    d = rng.normal(size=(200, 3))
+    d = d[d[:, 2] > 0]                                       # only the front cap, like the eye's cornea
+    P = np.array([0.03, 1.55, 0.12]) + 0.012 * d / np.linalg.norm(d, axis=1, keepdims=True)
+    c, r = _sphere(P)
+    assert np.allclose(c, [0.03, 1.55, 0.12], atol=1e-6) and abs(r - 0.012) < 1e-6

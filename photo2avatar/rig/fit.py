@@ -223,15 +223,21 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
     for role in ("eyes", "lashes", "teeth", "tongue"):
         P = tpl.data[f"{role}/verts"].astype(float)
         if role == "eyes":
+            # each eyeball follows its own lids (the opening and the ring round it): the displacement
+            # near the eye's centre also takes in brows and a fringe of hair, which pulled eyes out of the face
             out = f.sim(P)
-            for side in (P[:, 0] < 0, P[:, 0] >= 0):
-                centre = P[side].mean(0, keepdims=True)
-                out[side] += _idw(V, disp, centre)
+            rim = reg["eyes"] | reg["eye_ring"]
+            for side, vside in ((P[:, 0] < 0, V[:, 0] < 0), (P[:, 0] >= 0, V[:, 0] >= 0)):
+                if (rim & vside).sum() >= 8:
+                    out[side] += disp[rim & vside].mean(0)
+                else:
+                    out[side] += _idw(V, disp, P[side].mean(0, keepdims=True))
             f.verts[role] = out
         else:
             f.verts[role] = f.sim(P) + _idw(V, disp, P)
     for role in ("body", "eyes", "lashes", "teeth", "tongue"):
         f.keys[role] = s * tpl.data[f"{role}/keys"].astype(float) @ R.T
+    f.stats["lid_pushed_mm"] = seat_lids(f, T, list(tpl.data["body/key_names"]), R)
     heads, tails = tpl.data["bones/head"].astype(float), tpl.data["bones/tail"].astype(float)
     # positions follow the fit, directions stay the template's (upright): players such as TalkingHead set
     # absolute bone rotations, so a skeleton tilted with the photo's head pose would tilt the whole avatar
@@ -250,3 +256,65 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
         f.bone_head[i] = f.sim(heads[i:i + 1])[0] + shift
         f.bone_tail[i] = f.bone_head[i] + s * (tails[i] - heads[i])
     return f
+
+
+EYE_LID_GAP_M = 0.0012       # a closed lid stays this far in front of the eyeball
+LID_DEPTH_M = 0.004          # lid vertices at most this far behind the cornea are brought forward
+EYE_BACK_MAX_M = 0.02        # how far an eye may move back to sit behind its closed lid
+LID_FORWARD_MAX_M = 0.0025   # how far a closing lid may be brought forward over what is left
+
+
+def _sphere(P: np.ndarray) -> tuple[np.ndarray, float]:
+    """Least-squares sphere through points: centre, radius."""
+    A = np.c_[2 * P, np.ones(len(P))]
+    sol = np.linalg.lstsq(A, (P ** 2).sum(1), rcond=None)[0]
+    c = sol[:3]
+    return c, float(np.sqrt(sol[3] + c @ c))
+
+
+def seat_lids(f: Fit, T: np.ndarray, key_names: list, R: np.ndarray) -> list:
+    """Bring the closed lids in front of the eyeballs. The eyes move rigidly with the face fit while the lids
+    follow the statue's surface: where that is flatter than the template, a blink closed the lid behind the
+    cornea and the iris showed through. Each lid vertex the blink moves is pushed forward in that blink's
+    shape until it clears the eyeball sphere; the open eye is unchanged. Returns the largest push per eye
+    (mm). Lids far behind the eye move the eye back instead."""
+    fwd = R @ np.array([0.0, 0.0, 1.0])
+    X, E = f.verts["body"], f.verts["eyes"]
+    across = (E - E.mean(0)) @ (R @ np.array([1.0, 0.0, 0.0]))
+    out = []
+    for name, side in (("eyeBlinkRight", across < 0), ("eyeBlinkLeft", across >= 0)):
+        if name not in key_names:
+            continue
+        k = key_names.index(name)
+        D = f.keys["body"][k]
+        moved = np.linalg.norm(D, axis=1) > 5e-4
+        q = X + D
+        outer = vertex_normals(q, T) @ fwd > 0.3            # the lid's skin, not the lining of the socket
+
+        def depth(c, r, q=q):
+            rel = q - c
+            h = rel @ fwd
+            rho2 = (rel ** 2).sum(1) - h ** 2
+            return h - np.sqrt(np.clip(r * r - rho2, 0, None)), rho2
+
+        c, r = _sphere(E[side])
+        d, rho2 = depth(c, r)
+        mag = np.linalg.norm(D, axis=1)
+        lid = (mag > 0.4 * mag.max()) & outer & (rho2 < (0.6 * r) ** 2)     # the closing lid itself
+        back = 0.0
+        if lid.sum() >= 3 and np.percentile(d[lid], 25) < EYE_LID_GAP_M:
+            # the eye sits in front of its closed lid (the sclera shows round the open eye, too): back it goes
+            back = EYE_LID_GAP_M - float(np.percentile(d[lid], 25))
+        back = min(back, EYE_BACK_MAX_M)
+        if back > 0:
+            E[side] -= back * fwd
+            c, r = _sphere(E[side])
+            d, rho2 = depth(c, r)
+        inside = moved & outer & (rho2 < (0.8 * r) ** 2) & (d > -LID_DEPTH_M) & (mag > 0.6 * mag.max())
+        need = np.clip(EYE_LID_GAP_M - d[inside], 0, None) * mag.max() / mag[inside]
+        # the rest: the lid forward in proportion to how far each vertex moves in the blink (a smooth lid)
+        scale = min(float(np.percentile(need, 97)), LID_FORWARD_MAX_M) if inside.any() else 0.0
+        push = scale * mag / mag.max()
+        D += push[:, None] * fwd
+        out.append({"eye_back": round(back * 1000, 2), "lid_forward": round(float(push.max()) * 1000, 2)})
+    return out
