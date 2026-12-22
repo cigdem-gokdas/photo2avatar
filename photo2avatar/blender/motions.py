@@ -7,7 +7,7 @@ needs get tracks: players such as TalkingHead keep driving the rest (breathing, 
 
     idle  (4 s loop)  breathing and a slight sway, for players without their own idle
     wave  (3 s)       full body: the right hand up, palm forward, waving
-    turn  (4 s)       full body: a full turn in place on small steps
+    turn  (4 s)       full body: a full turn in place on eight steps, pivoting on the planted foot
 """
 
 import math
@@ -101,6 +101,11 @@ def _key(rig, action_name, frames: dict, loop=False):
     prev = {}
     for f in sorted(frames):
         for name, q in frames[f].items():
+            if name.startswith("loc:"):                  # a root bone's position (bone rest space)
+                pb = rig.pose.bones[name[4:]]
+                pb.location = q
+                pb.keyframe_insert("location", frame=f, group=name[4:])
+                continue
             q = q.copy()
             if name in prev and prev[name].dot(q) < 0:      # same rotation, nearer sign: no spin on the way
                 q.negate()
@@ -180,30 +185,37 @@ def wave(rig):
 
 
 def turn(rig):
-    """A full turn to the left in place: the hips turn, the legs take small alternating steps."""
-    n, steps = 4 * FPS, 6
+    """A full turn in place on eight steps. Each step pivots the body about the planted foot (the hips move
+    on a small arc) while the other foot lifts and swings round: no foot slides, and after the full turn the
+    body is back where it started."""
+    b = rig.data.bones
+    steps, step_f = 8, FPS // 2
     lift = {}
     for side in ("Left", "Right"):
-        t = {side + "UpLeg": ("rot", _rx(-0.42)), side + "Leg": ("rot", _rx(0.32))}
-        if side + "Foot" in rig.data.bones:
-            t[side + "Foot"] = ("rot", _rx(0.12))
-        lift[side] = solve(rig, {k: v for k, v in t.items() if k in rig.data.bones})
+        t = {side + "UpLeg": ("rot", _rx(-0.42)), side + "Leg": ("rot", _rx(0.32)), side + "Foot": ("rot", _rx(0.12))}
+        lift[side] = solve(rig, {k: v for k, v in t.items() if k in b})
+    h0 = b["Hips"].head_local.xy
+    to_local = b["Hips"].matrix_local.to_3x3().inverted()
+    feet = {"Left": b["LeftFoot"].head_local.xy, "Right": b["RightFoot"].head_local.xy}
+    hips, theta, d = h0.copy(), 0.0, 2 * math.pi / steps
     frames = {}
-    step_len = n / steps
-    for f in range(0, n + 1, 2):
-        s = f / n
-        ang = 2 * math.pi * (s * s * (3 - 2 * s))           # ease in and out
-        pose = solve_hips(rig, ang)
-        k = int(f // step_len)
-        phase = (f - k * step_len) / step_len
-        h = math.sin(math.pi * phase) if 0 < f < n else 0.0
-        side = "Left" if k % 2 == 0 else "Right"
-        other = "Right" if side == "Left" else "Left"
-        for name, q in lift[side].items():
-            pose[name] = Quaternion().slerp(q, h)
-        for name in lift[other]:
-            pose[name] = Quaternion()
-        frames[f] = pose
+    for k in range(steps):
+        planted = "Left" if k % 2 == 0 else "Right"
+        swing = "Right" if planted == "Left" else "Left"
+        P, hk = feet[planted].copy(), hips.copy()
+        for j in range(0, step_f + (1 if k == steps - 1 else 0), 2):
+            u = j / step_f
+            a = d * u * u * (3 - 2 * u)
+            hxy = P + Matrix.Rotation(a, 2) @ (hk - P)
+            pose = solve_hips(rig, theta + a)
+            pose["loc:Hips"] = to_local @ Vector((hxy.x - h0.x, hxy.y - h0.y, 0.0))
+            for name, q in lift[swing].items():
+                pose[name] = Quaternion().slerp(q, math.sin(math.pi * u))
+            for name in lift[planted]:
+                pose[name] = Quaternion()
+            frames[k * step_f + j] = pose
+        R = Matrix.Rotation(d, 2)
+        hips, feet[swing], theta = P + R @ (hk - P), P + R @ (feet[swing] - P), theta + d
     return _key(rig, "turn", frames)
 
 
