@@ -114,3 +114,28 @@ def test_sphere_fit():
     P = np.array([0.03, 1.55, 0.12]) + 0.012 * d / np.linalg.norm(d, axis=1, keepdims=True)
     c, r = _sphere(P)
     assert np.allclose(c, [0.03, 1.55, 0.12], atol=1e-6) and abs(r - 0.012) < 1e-6
+
+
+def test_recolour_eye_keeps_pattern_takes_colour(tmp_path):
+    from PIL import Image
+
+    from photo2avatar.rig.texture import IRIS_CENTRES, recolour_eye
+
+    W = 256
+    rng = np.random.default_rng(1)
+    base = np.full((W, W, 3), 0.85, np.float32)
+    ys, xs = np.mgrid[0:W, 0:W]
+    for cx, cy in IRIS_CENTRES:
+        d = np.hypot((xs + 0.5) / W - cx, (ys + 0.5) / W - cy)
+        iris = (d < 0.1) & (d > 0.05)
+        base[iris] = np.array([0.45, 0.45, 0.45]) * rng.uniform(0.7, 1.3, (iris.sum(), 1))  # a grey iris
+    Image.fromarray((base * 255).astype(np.uint8)).save(tmp_path / "eye.png")
+    t = recolour_eye(tmp_path / "eye.png", np.array([0.4, 0.25, 0.15]), tmp_path / "out.png")
+    out = np.asarray(Image.open(tmp_path / "out.png"), np.float32) / 255
+    d = np.hypot((xs + 0.5) / W - IRIS_CENTRES[0][0], (ys + 0.5) / W - IRIS_CENTRES[0][1])
+    ring = (d < 0.09) & (d > 0.06)
+    assert t[0] > t[2] and np.median(out[ring][:, 0]) > np.median(out[ring][:, 2]) + 0.03   # brownish now
+    d2 = np.hypot((xs + 0.5) / W - IRIS_CENTRES[1][0], (ys + 0.5) / W - IRIS_CENTRES[1][1])
+    assert np.allclose(out[(d > 0.2) & (d2 > 0.2)], 0.85, atol=0.01)                  # the white untouched
+    lum = out[ring] @ [0.2126, 0.7152, 0.0722]
+    assert lum.std() > 0.02                                                              # the pattern kept

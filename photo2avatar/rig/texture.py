@@ -177,4 +177,37 @@ def eye_texture_iris(path) -> np.ndarray:
     return np.median(np.concatenate(vals), 0)
 
 
-__all__ = ["rasterize", "head_texture", "iris_rgb", "pick_eye_texture", "eye_texture_iris", "smoothstep"]
+IRIS_CENTRES = ((0.29, 0.70), (0.70, 0.29))   # MPFB eye textures: two eyes on the diagonal (u, v from the top)
+IRIS_R, PUPIL_R = 0.112, 0.036                 # iris and pupil radius, in texture widths
+IRIS_PHOTO_HUE = 0.5                           # share of the iris hue taken from the photo
+IRIS_DARKEN = 0.75                             # the eye shader's gloss and light lift the iris over the photo's
+
+
+def recolour_eye(src, iris: np.ndarray, dst) -> np.ndarray:
+    """An MPFB eye texture with its iris in the photo's colour: the texture keeps the iris's pattern (its
+    light and dark fibres, relative to the iris's median brightness), the photo gives the colour. Returns
+    the iris colour used."""
+    img = np.asarray(Image.open(src).convert("RGB"), np.float32) / 255
+    H, W = img.shape[:2]
+    ys, xs = np.mgrid[0:H, 0:W]
+    m = np.zeros((H, W), np.float32)
+    for cx, cy in IRIS_CENTRES:
+        d = np.hypot((xs + 0.5) / W - cx, (ys + 0.5) / H - cy)
+        m = np.maximum(m, smoothstep(IRIS_R + 0.006, IRIS_R - 0.006, d) * smoothstep(PUPIL_R, PUPIL_R + 0.01, d))
+    Y = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    lum = img @ Y
+    rel = lum / max(float(np.median(lum[m > 0.9])), 1e-3)
+    # hue half the photo's, half the texture's own iris (the photo's is tinted by skin, lids and blur);
+    # brightness the photo's
+    c = np.asarray(iris, np.float32) + 1e-3
+    own = np.median(img[m > 0.9], 0) + 1e-3
+    chroma = IRIS_PHOTO_HUE * c / c.sum() + (1 - IRIS_PHOTO_HUE) * own / own.sum()
+    target = np.clip(chroma * IRIS_DARKEN * float(c @ Y) / float(chroma @ Y), 0.02, 1)
+    new = np.clip(rel[..., None] * target, 0, 1)
+    out = img * (1 - m[..., None]) + new * m[..., None]
+    Image.fromarray((out * 255 + 0.5).astype(np.uint8)).save(dst)
+    return target
+
+
+__all__ = ["recolour_eye", "rasterize", "head_texture", "iris_rgb", "pick_eye_texture", "eye_texture_iris",
+           "smoothstep"]

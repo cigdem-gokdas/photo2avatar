@@ -22,7 +22,7 @@ from ..post import load_landmarks
 from ..post.texture import save_png
 from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
 from .template import Template, ensure_template
-from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture
+from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture, recolour_eye
 
 COVER_M = 0.006          # statue surface this close to the template face is replaced by it
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
@@ -221,6 +221,10 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     else:
         iris = iris_rgb(rgba, lm_photo)
     eye = pick_eye_texture(iris, cands)
+    eye_path = eye_dir / f"{eye}_eye.png"
+    if iris is not None:                     # the nearest texture's pattern in the photo's iris colour
+        recolour_eye(eye_path, iris, work / "eye.png")
+        eye_path = work / "eye.png"
 
     npz = {f"{r}/verts": v for r, v in f.verts.items()} | {f"{r}/keys": k for r, k in f.keys.items()}
     npz |= {"bones/names": tpl.data["bones/names"], "bones/head": f.bone_head, "bones/tail": f.bone_tail}
@@ -235,7 +239,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     params = {
         "full": full, "apose": apose, "hands": hands,
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
-        "eye_texture": str(eye_dir / f"{eye}_eye.png"), "shell": str(work / "shell.glb"),
+        "eye_texture": str(eye_path), "shell": str(work / "shell.glb"),
         "axes": str(tpl.dir / "rig" / "axes.json"), "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
         "weights": {"neck": f.bone_head[names.index("Neck")].tolist(),
                     "chin_y": float(f.landmarks[CHIN, 1]),

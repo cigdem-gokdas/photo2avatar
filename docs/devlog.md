@@ -272,3 +272,11 @@ closing lid lies in front of it, and the lid is brought forward a little (at mos
 to how far each vertex moves in the blink, so it stays smooth) for the rest. `rig.json` records both per
 eye. Still open: a creased closed lid on some faces (the fitted open lid, not the push), and faces the
 statue's hair covers (deren's fringe).
+
+## Eyes: the photo's iris colour
+
+Eye textures were picked from MPFB's nine by the nearest iris colour, and every brown eye in the test
+photos came out a light hazel. Now the nearest texture keeps its iris pattern (light and dark fibres,
+relative to its median) and takes its colour from the photo: hue half the photo's, half the texture's own
+(the photo's is tinted by skin, lids and blur), brightness the photo's, darkened a quarter for the eye
+shader's gloss.
