@@ -5,7 +5,8 @@ Poses are given as world directions (Blender frame: z up, the avatar faces -y, i
 solved into local bone rotations here, so they fit every avatar's proportions. Only the bones a motion
 needs get tracks: players such as TalkingHead keep driving the rest (breathing, eyes, the other arm).
 
-    idle  (4 s loop)  breathing and a slight sway, for players without their own idle
+    idle  (4 s loop)  breathing and a slight sway, for players without their own idle; full bodies
+                      also lower their arms from the A-pose to hang beside the body
     wave  (3 s)       full body: the right hand up, palm forward, waving
     turn  (4 s)       full body: a full turn in place on eight steps, pivoting on the planted foot
 """
@@ -135,7 +136,16 @@ def _blend(a: dict, b: dict, t: float) -> dict:
     return out
 
 
-def idle(rig):
+ARM_BREATH = 0.04         # share of the way back to the A-pose the hanging arms drift on each breath
+
+
+def _hang(down: dict, t: float) -> dict:
+    """The hanging arms, drifting out a little with t in [0, 1] (a held pose would also be dropped by the
+    glTF exporter, which leaves out channels that never change)."""
+    return {k: q.slerp(Quaternion(), ARM_BREATH * t) for k, q in (down or {}).items()}
+
+
+def idle(rig, down=None):
     bones = rig.data.bones
     up = {n: ("rot", _rx(a)) for n, a in (("Spine1", -0.018), ("Spine2", -0.03), ("Neck", -0.012)) if n in bones}
     sway_l = {n: ("rot", _ry(0.012) @ _rx(-0.01)) for n in ("Spine",) if n in bones}
@@ -148,11 +158,11 @@ def idle(rig):
         pose = _blend({}, inhale, breath)
         for k, q in lean.items():
             pose[k] = (Quaternion().slerp(q, abs(sway)) if sway >= 0 else Quaternion().slerp(q.inverted(), -sway))
-        frames[f] = pose
+        frames[f] = pose | _hang(down, breath)
     return _key(rig, "idle", frames, loop=True)
 
 
-def wave(rig):
+def wave(rig, down=None):
     """Right hand up, palm to the front, three waves from the elbow."""
     arm_up = Vector((-0.82, -0.12, 0.45))
     fore = Vector((0.12, -0.12, 1.0))
@@ -170,9 +180,11 @@ def wave(rig):
             t["Head"] = ("rot", _ry(0.06))
         return solve(rig, t)
 
-    raised, out_, in_ = pose(0.0), pose(-0.32), pose(0.28)
+    down = down or {}
+    left = {k: q for k, q in down.items() if k.startswith("Left")}
+    raised, out_, in_ = (pose(0.0) | _hang(left, 1)), (pose(-0.32) | _hang(left, 0.5)), (pose(0.28) | left)
     names = set(raised) | set(out_) | set(in_)
-    rest = {n: Quaternion() for n in names}
+    rest = {n: down.get(n, Quaternion()) for n in names}
     frames = {0: rest, 12: raised}
     f = 12
     for _ in range(3):
@@ -184,7 +196,7 @@ def wave(rig):
     return _key(rig, "wave", frames)
 
 
-def turn(rig):
+def turn(rig, down=None):
     """A full turn in place on eight steps. Each step pivots the body about the planted foot (the hips move
     on a small arc) while the other foot lifts and swings round: no foot slides, and after the full turn the
     body is back where it started."""
@@ -213,7 +225,7 @@ def turn(rig):
                 pose[name] = Quaternion().slerp(q, math.sin(math.pi * u))
             for name in lift[planted]:
                 pose[name] = Quaternion()
-            frames[k * step_f + j] = pose
+            frames[k * step_f + j] = pose | _hang(down, math.sin(math.pi * u))
         R = Matrix.Rotation(d, 2)
         hips, feet[swing], theta = P + R @ (hk - P), P + R @ (feet[swing] - P), theta + d
     return _key(rig, "turn", frames)
@@ -229,10 +241,58 @@ def solve_hips(rig, ang):
     return {"Hips": q}
 
 
+ARM_CLEAR = 0.05          # metres between the hanging wrist and the body beside it
+
+
+def _body_points(rig):
+    """World positions of the skinned body's vertices that do not move with the arms (torso, hips, skirt)."""
+    pts = []
+    for ob in rig.children:
+        if ob.type != "MESH" or not len(ob.data.vertices):
+            continue
+        arm_groups = {g.index for g in ob.vertex_groups
+                      if any(k in g.name for k in ("Arm", "Hand", "Shoulder"))}
+        M = ob.matrix_world
+        for v in ob.data.vertices:
+            if sum(g.weight for g in v.groups if g.group in arm_groups) < 0.2:
+                pts.append(M @ v.co)
+    return pts
+
+
+def arms_down(rig) -> dict:
+    """Targets that let both arms hang beside the body, just clear of the hips (or a skirt), elbows a little
+    bent and palms facing the thighs. Empty for a rig without arms."""
+    b = rig.data.bones
+    if not all(s + n in b for s in ("Left", "Right") for n in ("Arm", "ForeArm", "Hand")):
+        return {}
+    pts = _body_points(rig)
+    t = {}
+    for side, sx in (("Left", 1.0), ("Right", -1.0)):
+        sh = b[side + "Arm"].head_local
+        up_len = (b[side + "ForeArm"].head_local - sh).length
+        fore_len = (b[side + "Hand"].head_local - b[side + "ForeArm"].head_local).length
+        for deg in range(6, 41, 2):
+            a = math.radians(deg)
+            d_up = Vector((sx * math.sin(a), 0.0, -math.cos(a)))
+            d_fore = Vector((sx * math.sin(a) * 0.7, -0.15, -1.0)).normalized()
+            elbow = sh + d_up * up_len
+            wrist = elbow + d_fore * fore_len
+            z0, z1 = wrist.z - 0.04, elbow.z
+            near = [p for p in pts if z0 < p.z < z1 and abs(p.y - wrist.y) < 0.15 and p.x * sx > 0]
+            if not near or wrist.x * sx > max(p.x * sx for p in near) + ARM_CLEAR:
+                break
+        forward = Vector((0.0, -1.0, 0.0))            # thumbs to the front, palms to the thighs
+        t[side + "Arm"] = ("aim", d_up, None)
+        t[side + "ForeArm"] = ("aim", d_fore, forward)
+        t[side + "Hand"] = ("aim", d_fore, forward)
+    return t
+
+
 def add_motions(rig, full: bool) -> list[str]:
     """Write the motions that suit the avatar; returns their names."""
-    made = [idle(rig).name]
+    down = solve(rig, arms_down(rig)) if full else {}
+    made = [idle(rig, down).name]
     if full:
-        made += [wave(rig).name, turn(rig).name]
+        made += [wave(rig, down).name, turn(rig, down).name]
     _rest(rig)
     return made

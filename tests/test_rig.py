@@ -98,5 +98,8 @@ def test_motions_on_the_template():
     assert r["made"] == ["idle", "wave", "turn"]
     assert r["hand_above_head"] > 0.05                        # the waving hand is up
     assert r["hips_forward_y"] > 0.9                          # halfway through the turn the hips face backwards
-    assert r["tracks"]["wave"] == ["Head", "RightArm", "RightForeArm", "RightHand", "RightShoulder", "Spine2"]
-    assert "LeftArm" not in r["tracks"]["turn"]               # a clip animates only its own bones
+    assert r["tracks"]["wave"] == ["Head", "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm",
+                                   "RightHand", "RightShoulder", "Spine2"]
+    assert "Head" not in r["tracks"]["turn"]                  # a clip animates only its own bones
+    assert r["hands_below_hips"] > 0.03                       # idle lowers the arms (A-pose: above the hips)
+    assert r["hands_out"] > 0.12                              # ... beside the body, not into it

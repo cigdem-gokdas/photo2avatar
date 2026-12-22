@@ -252,3 +252,11 @@ body in the photo (arms, neck, a bare midriff), not behind an open collar. On th
 the colours of its own triangle instead of the nearest vertices in space, which could lie on the legs
 inside a skirt; a wider hand mask keeps fingers resting on clothes out of the texture. `scripts/rebuild.py`
 redoes the post, rig and previews for existing build folders.
+
+## Motions: arms down
+
+Full bodies are rigged in the A-pose, and players that only play our clips (plain three.js, game engines)
+showed the arms stuck out at 45°. Idle, wave and turn now lower both arms to hang beside the body: the
+angle from vertical is the smallest that keeps the wrist 5 cm clear of the hips or skirt at that height,
+elbows slightly bent, palms to the thighs. The arms drift out a little with each breath; a held pose would
+be dropped by the glTF exporter, which leaves out channels that never change.
