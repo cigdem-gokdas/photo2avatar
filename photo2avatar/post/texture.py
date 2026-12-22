@@ -93,9 +93,12 @@ def mask_hands(rgba: np.ndarray, pose: dict) -> np.ndarray:
         if not w or not i or min(w[2], i[2]) < 0.3:
             continue
         w, i = np.array(w[:2]), np.array(i[:2])
-        c = i                                   # the index knuckle: the disc reaches wrist and fingertips
-        r = max(1.6 * float(np.linalg.norm(i - w)), 6.0)
-        out[..., 3][(xx - c[0]) ** 2 + (yy - c[1]) ** 2 < r * r] = 0
+        n = max(float(np.linalg.norm(i - w)), 4.0)
+        a, b = w - 0.3 * (i - w), w + 2.4 * (i - w)   # MediaPipe's "index" point sits near the knuckles:
+        r = 1.1 * n                                   # the capsule reaches past the fingertips, and its
+        ab = b - a                                    # width covers the hand's shadow on the clothes
+        t = (((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / max(float(ab @ ab), 1e-9)).clip(0, 1)
+        out[..., 3][np.hypot(xx - (a[0] + t * ab[0]), yy - (a[1] + t * ab[1])) < r] = 0
     return out
 
 
@@ -129,6 +132,140 @@ def harmonic_fill(mesh: trimesh.Trimesh, colors: np.ndarray, known: np.ndarray) 
     return out.clip(0, 1)
 
 
+CLOTHES = 4
+SKIN = (2, 3)                # body skin, face skin
+WRAP_LOOK_PX = 8             # how far past a skin run to look for background or hair
+WRAP_MIN_SHARE = 0.5         # ... or the share of the body's width a skin run must cover to wrap round
+GARMENT_LABEL0 = 40          # garments found inside the clothes label: 40, 41, ...
+GARMENT_MIN_GAP = 0.09       # chromaticity gap between garments (top vs leggings ~0.19, lit vs shaded ~0.06)
+
+
+def wrapping_skin(parts: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Skin pixels whose horizontal run reaches the background or hair on some side: arms, the neck, a bare
+    midriff continue round the body. A run with clothes on both sides (an open collar) is skin only in front."""
+    skin = np.isin(parts, SKIN)
+    out = np.zeros_like(skin)
+    H, W = skin.shape
+    for y in np.nonzero(skin.any(1))[0]:
+        row = skin[y]
+        d = np.diff(np.r_[0, row.astype(np.int8), 0])
+        for a, b in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0], strict=True):
+            near = np.r_[np.arange(max(a - WRAP_LOOK_PX, 0), a), np.arange(b, min(b + WRAP_LOOK_PX, W))]
+            open_ = a == 0 or b == W or bool(((alpha[y, near] < 0.5) | (parts[y, near] == HAIR)).any())
+            if not open_:                            # or most of the body's width here (a bare midriff
+                solid = alpha[y] >= 0.5              # whose sides the labels call clothes)
+                lo = a - np.argmin(solid[a::-1]) if not solid[:a + 1].all() else 0
+                hi = b + np.argmin(solid[b:]) if not solid[b:].all() else W
+                open_ = (b - a) > WRAP_MIN_SHARE * (hi - lo)
+            out[y, a:b] = open_
+    return out
+
+
+def split_garments(lab: np.ndarray, known: np.ndarray, colors: np.ndarray, P: np.ndarray,
+                   max_k: int = 4) -> np.ndarray:
+    """The person-part labels have one "clothes" class: a blue top and grey leggings are one part, and
+    their hidden backs would blend. Split the visible clothes by colour (smoothed over neighbours first, so
+    stripes and prints stay one garment) with k-means, adding clusters while they explain the colour much
+    better; every visible clothes vertex gets its garment's label."""
+    idx = np.nonzero(known & (lab == CLOTHES))[0]
+    out = lab.copy()
+    if len(idx) < 200:
+        return out
+    tree = cKDTree(P[idx])
+    _, nb = tree.query(P[idx], k=min(24, len(idx)))
+    rgb = colors[idx][nb].mean(1)                      # local average: a striped shirt is one colour
+    # hue and saturation only (chromaticity): light and shade on one shirt must not split it in two
+    col = rgb / (rgb.sum(1, keepdims=True) + 0.05)
+    rng = np.random.default_rng(0)
+
+    def kmeans(k):
+        c = col[rng.choice(len(col), k, replace=False)]
+        for _ in range(25):
+            a = ((col[:, None] - c[None]) ** 2).sum(-1).argmin(1)
+            c = np.array([col[a == i].mean(0) if (a == i).any() else c[i] for i in range(k)])
+        return a, float(((col - c[a]) ** 2).sum())
+
+    best, err = np.zeros(len(idx), int), float(((col - col.mean(0)) ** 2).sum())
+    for k in range(2, max_k + 1):
+        a, e = kmeans(k)
+        sizes = np.bincount(a, minlength=k) / len(a)
+        cents = np.array([col[a == i].mean(0) for i in range(k)])
+        gap = min(np.linalg.norm(cents[i] - cents[j]) for i in range(k) for j in range(i))
+        if e > 0.5 * err or sizes.min() < 0.05 or gap < GARMENT_MIN_GAP:
+            break
+        best, err = a, e
+    out[idx] = GARMENT_LABEL0 + best
+    return out
+
+
+PHOTO_LABEL_BIAS = 0.5      # a hidden vertex's distance to the part the photo shows in front of it counts half
+
+
+def part_fill(mesh: trimesh.Trimesh, colors: np.ndarray, known: np.ndarray, labels: np.ndarray,
+              fallback: np.ndarray, photo_labels: np.ndarray | None = None,
+              back_skin: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Harmonic fill that keeps parts apart: every hidden vertex takes the label of the nearest visible part
+    along the surface, and each label is filled only from its own visible vertices, so the back of a shirt is
+    shirt and not a blend of shirt, hair and skin. `photo_labels` (the label at each vertex's pixel) breaks
+    near ties in favour of what the photo shows there: the hidden front of a skirt under a hand is skirt,
+    even where the legs inside the skirt are nearer along the surface. Vertices whose part has no source keep
+    `fallback`. Returns (colours, per-vertex label)."""
+    from scipy.sparse.csgraph import dijkstra
+
+    n = len(mesh.vertices)
+    e = mesh.edges_unique
+    w = np.linalg.norm(mesh.vertices[e[:, 0]] - mesh.vertices[e[:, 1]], axis=1) + 1e-9
+    G = sp.coo_matrix((w, (e[:, 0], e[:, 1])), shape=(n, n)).tocsr()
+    lab = labels.copy()
+    groups = np.unique(labels[known])
+    if not len(groups):
+        return fallback, lab
+    dist = np.full((len(groups), n), np.inf)
+    for i, g in enumerate(groups):
+        dist[i] = dijkstra(G, directed=False, indices=np.nonzero(known & (labels == g))[0], min_only=True)
+        if photo_labels is not None:
+            # only for surface facing the camera: what the photo shows at a back vertex's pixel is the front
+            same = (photo_labels == (CLOTHES if g >= GARMENT_LABEL0 else g)) & (mesh.vertex_normals[:, 2] > 0)
+            dist[i, same] *= PHOTO_LABEL_BIAS
+            if g in SKIN:
+                # hidden surface facing away becomes skin only where the photo shows skin in front of it:
+                # otherwise the neck's skin runs down the back of a shirt
+                bare = back_skin if back_skin is not None else np.isin(photo_labels, list(SKIN))
+                away = (mesh.vertex_normals[:, 2] <= 0) & ~bare
+                dist[i, away & ~known] = np.inf
+    best = dist.argmin(0)
+    reach = np.isfinite(dist.min(0))
+    lab[~known & reach] = groups[best[~known & reach]]
+    out = fallback.copy()
+    for g in np.unique(lab[~known]):
+        part = lab == g
+        if not (known & part).any():
+            continue
+        idx = np.nonzero(part)[0]
+        remap = -np.ones(n, int)
+        remap[idx] = np.arange(len(idx))
+        fe = e[part[e[:, 0]] & part[e[:, 1]]]
+        A = sp.coo_matrix((np.ones(2 * len(fe)), (np.r_[remap[fe[:, 0]], remap[fe[:, 1]]],
+                                                   np.r_[remap[fe[:, 1]], remap[fe[:, 0]]])),
+                          shape=(len(idx), len(idx))).tocsr()
+        L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
+        k_in = known[idx]
+        u, k = np.nonzero(~k_in)[0], np.nonzero(k_in)[0]
+        if not len(u):
+            continue
+        # unknown vertices cut off from this part's sources (no edge path inside the part) keep the fallback
+        ncomp, comp = sp.csgraph.connected_components(A, directed=False)
+        fed = np.isin(comp, np.unique(comp[k]))
+        u = u[fed[u]]
+        if not len(u):
+            continue
+        Luu = L[u][:, u].tocsc() + sp.identity(len(u)) * 1e-9
+        rhs = -(L[u][:, k] @ colors[idx[k]])
+        out[idx[u]] = np.column_stack([spsolve(Luu, rhs[:, c]) for c in range(colors.shape[1])]).clip(0, 1)
+    out[known] = colors[known]
+    return out, lab
+
+
 def welded(m: trimesh.Trimesh, tol: float = 1e-6) -> tuple[trimesh.Trimesh, np.ndarray]:
     """Mesh with coincident vertices merged, and the old -> new vertex index."""
     key = np.round(np.asarray(m.vertices) / tol).astype(np.int64)
@@ -151,7 +288,7 @@ def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarra
     """
     # 1. vertex colours, photo where visible, harmonic fill elsewhere. UV seams split vertices, so this runs
     #    on a copy welded by position: otherwise every UV island would be filled on its own
-    weld, _ = welded(low)
+    weld, inv = welded(low)
     occ = weld
     src = rgba.copy()
     src[..., 3] = ndimage.minimum_filter(rgba[..., 3], size=2 * SOURCE_ERODE_PX + 1)
@@ -161,24 +298,52 @@ def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarra
     seed = np.where(known[:, None], vc, 0.0)
     vcol = harmonic_fill(weld, seed, known)
     hair_n = 0
-    if parts is not None and hair_above_y is not None:
+    if parts is not None:
         uv = np.round(proj.px(weld.vertices)).astype(int)
         H_, W_ = parts.shape
-        lab = parts[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)]
+        lab = parts[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)].astype(int)
+        lab[known & (lab == 0)] = -1                 # visible but on the background label: its own group
+        lab = split_garments(lab, known, vc, weld.vertices)
+        photo_lab = parts[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)].astype(int)
+        # skin carries onto the back only where it wraps round (arms, neck, a bare midriff), not behind an
+        # open collar
+        wraps = wrapping_skin(parts, rgba[..., 3])
+        back_skin = wraps[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)]
+        vcol, vlab = part_fill(weld, seed, known, lab, vcol, photo_lab, back_skin)
         hair_src = known & (lab == HAIR)
         hair_n = int(hair_src.sum())
-        if hair_n > 50:
+        hair_px = (parts == HAIR) & (rgba[..., 3] > 0.9)
+        if hair_above_y is not None and (hair_n > 50 or hair_px.sum() > 300):
+            # hidden surface above the brows is hair: from the visible hair, or with too little of it in
+            # view (hair pulled back), the photo's hair colour
             target = ~known & (weld.vertices[:, 1] > hair_above_y)
-            vcol[target] = harmonic_fill(weld, np.where(hair_src[:, None], vc, 0.0), hair_src)[target]
+            if hair_n > 50:
+                vcol[target] = harmonic_fill(weld, np.where(hair_src[:, None], vc, 0.0), hair_src)[target]
+            else:
+                vcol[target] = np.median(rgba[hair_px][:, :3], 0)
     # 2. per texel: photo where visible, blended into the interpolated fill
     H, W = texpos.shape[:2]
     ok = np.isfinite(texpos[..., 0])
     P, N = texpos[ok].astype(float), texnrm[ok].astype(float)
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
     tw, tc = photo_weight(occ, P, N, rgba, proj)
-    d, j = cKDTree(weld.vertices).query(P, k=4)
-    wi = 1 / (d + 1e-5)
+    # colour from nearby vertices that face the same way: where a hand lay on a skirt, the finger's vertices
+    # sit millimetres from the skirt's texels and would paint skin streaks onto it
+    d, j = cKDTree(weld.vertices).query(P, k=12)
+    agree = (np.einsum("nkc,nc->nk", vn[j], N) > 0.3).astype(float)
+    agree[agree.sum(1) == 0] = 1.0
+    wi = agree / (d + 1e-5)
     fill = (vcol[j] * wi[..., None]).sum(1) / wi.sum(1, keepdims=True)
+    # texels inside a UV triangle: interpolate that triangle's own vertices (the nearest vertices in space can
+    # be on another surface, e.g. the legs a few centimetres inside a skirt); margin texels keep the above
+    from ..rig.texture import rasterize
+
+    if getattr(low.visual, "uv", None) is not None and H == W:
+        tri, bary = rasterize(np.asarray(low.visual.uv)[low.faces], H)
+        t_ok, b_ok = tri[ok], bary[ok]
+        inside = t_ok >= 0
+        fv = inv[np.asarray(low.faces)[t_ok[inside]]]
+        fill[inside] = (vcol[fv] * b_ok[inside][..., None]).sum(1)
     col = tw[:, None] * tc + (1 - tw[:, None]) * fill
     tex = np.zeros((H, W, 3))
     tex[ok] = col

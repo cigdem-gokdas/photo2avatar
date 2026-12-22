@@ -240,3 +240,15 @@
   hips facing backwards halfway through the turn) and all avatars pass; the TalkingHead checks still pass.
 - README media (GIF, stills, before/after) are now made by `scripts/readme_media`, with the camera at eye
   height so the avatars look at the viewer.
+
+## Texture: parts on the hidden side
+
+The back of a model used to be one blended colour of everything the photo showed: shirt, hair, skin and
+trousers ran into each other. Now each hidden vertex takes the part (hair, skin, clothes) that is nearest
+along the surface, and each part is filled only from its own visible colours. Clothes are split into
+garments by hue (not brightness, so a lit and a shaded side of one shirt stay one garment), which keeps a
+blue top and grey leggings apart on the back. Skin carries onto the back only where it wraps round the
+body in the photo (arms, neck, a bare midriff), not behind an open collar. On the front, a texel takes
+the colours of its own triangle instead of the nearest vertices in space, which could lie on the legs
+inside a skirt; a wider hand mask keeps fingers resting on clothes out of the texture. `scripts/rebuild.py`
+redoes the post, rig and previews for existing build folders.

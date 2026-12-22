@@ -104,3 +104,50 @@ def test_facewarp_moves_features_and_fades():
     assert np.allclose(w.px(inside) - p.px(inside), [[6.0, -3.0]], atol=0.2)
     assert np.allclose(w.px(far), p.px(far))
     assert len(EYE_GROUPS) == 2
+
+
+def test_wrapping_skin_open_collar_vs_arm():
+    from photo2avatar.post.texture import wrapping_skin
+
+    parts = np.zeros((20, 60), np.uint8)
+    alpha = np.zeros((20, 60), np.float32)
+    alpha[:, 10:50] = 1
+    parts[:, 10:50] = 4                       # shirt
+    parts[:, 28:32] = 2                       # open collar: skin with shirt on both sides
+    parts[:, 10:14] = 2                       # an arm at the silhouette's edge
+    w = wrapping_skin(parts, alpha)
+    assert w[5, 11] and not w[5, 30]
+    parts[:, 15:45] = 2                       # a bare midriff: most of the body's width
+    assert wrapping_skin(parts, alpha)[5, 30]
+
+
+def test_split_garments_by_hue_not_shade():
+    from photo2avatar.post.texture import CLOTHES, GARMENT_LABEL0, split_garments
+
+    n = 2000
+    P = np.c_[np.zeros(n), np.linspace(0, 1, n), np.zeros(n)]
+    lab = np.full(n, CLOTHES)
+    known = np.ones(n, bool)
+    shade = np.where(np.arange(n) < n // 2, 1.0, 0.55)[:, None]
+    one = split_garments(lab, known, np.array([0.3, 0.45, 0.8]) * shade, P)     # one blue shirt, lit and shaded
+    assert len(np.unique(one)) == 1 and one[0] == GARMENT_LABEL0
+    cols = np.where(np.arange(n)[:, None] < n // 2, [0.3, 0.45, 0.8], [0.3, 0.3, 0.32])   # blue top, grey trousers
+    two = split_garments(lab, known, cols, P)
+    assert len(np.unique(two)) == 2 and two[0] != two[-1]
+
+
+def test_part_fill_keeps_parts_apart():
+    import trimesh
+
+    from photo2avatar.post.texture import part_fill
+
+    m = trimesh.creation.box(extents=(1, 2, 1)).subdivide().subdivide().subdivide()
+    V = m.vertices
+    top = V[:, 1] > 0
+    known = V[:, 2] > 0.49                                  # the front face is seen
+    labels = np.where(top, 40, 41)
+    colors = np.where(top[:, None], [0.2, 0.3, 0.9], [0.3, 0.3, 0.3])
+    out, lab = part_fill(m, np.where(known[:, None], colors, 0.0), known, labels, np.full((len(V), 3), 0.5))
+    back = V[:, 2] < -0.49
+    assert np.allclose(out[back & (V[:, 1] > 0.3)], [0.2, 0.3, 0.9], atol=0.02)
+    assert np.allclose(out[back & (V[:, 1] < -0.3)], [0.3, 0.3, 0.3], atol=0.02)
