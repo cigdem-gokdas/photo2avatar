@@ -356,6 +356,163 @@ def place_hands(o, rig, ref, tex_path):
     o.modifiers.new("Armature", "ARMATURE").object = rig
 
 
+SHOE_TUCK = 0.012     # m: the statue's leg ends this far below the lowest point of the shoe's opening
+FOOT_REACH = 0.11     # m around the foot (heel to toes) where the statue's feet are cut
+INSTEP = 0.4          # share of the foot (ankle to toe tip) beyond which the leg is gone: statue there is foot
+ANKLE_R = 0.045       # m: statue further than this from the ankle, under the shoe's top, is foot too
+
+
+def template_feet(rig):
+    """Each foot bone's rest matrix and length on the template, to move the shoes onto the fitted bones."""
+    return {s: (rig.data.bones[s + "Foot"].matrix_local.copy(), rig.data.bones[s + "Foot"].length)
+            for s in ("Left", "Right")}
+
+
+def make_shoes(rig, ref, spec, floor):
+    """The template shoe (photo2avatar.rig.shoes, template space) on this rig's foot bones (rest pose), scaled
+    with the foot, soles on the floor. Returns the object and, per side, the height of its opening's lowest
+    point."""
+    import bmesh
+    from mathutils import Matrix
+
+    d = np.load(spec["mesh"])
+    V, F, uv = b(d["verts"]), d["tris"], d["uv"]
+    left = d["verts"][:, 0] > 0
+    for side, m in (("Left", left), ("Right", ~left)):
+        M0, n0 = ref[side]
+        bone = rig.data.bones[side + "Foot"]
+        M = np.array(bone.matrix_local @ Matrix.Scale(bone.length / max(n0, 1e-6), 4) @ M0.inverted())
+        V[m] = V[m] @ M[:3, :3].T + M[:3, 3]
+        V[m, 2] += floor - V[m, 2].min()
+    me = bpy.data.meshes.new("shoes")
+    me.from_pydata([tuple(v) for v in V], [], [tuple(int(i) for i in f) for f in F])
+    layer = me.uv_layers.new(name="UVMap")
+    layer.data.foreach_set("uv", uv.reshape(-1).astype(np.float32))
+    for poly in me.polygons:
+        poly.use_smooth = True
+    me.update()
+    o = bpy.data.objects.new("shoes", me)
+    bpy.context.scene.collection.objects.link(o)
+    for name, w in zip(d["bones"], d["weights"], strict=True):
+        g = o.vertex_groups.new(name=str(name))
+        for i in np.nonzero(w > 1e-4)[0]:
+            g.add([int(i)], float(w[i]), "REPLACE")
+    m = bpy.data.materials.new("shoes")
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    t = nt.nodes.new("ShaderNodeTexImage")
+    t.image = image(spec["texture"])
+    nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.7
+    me.materials.append(m)
+    o.parent = rig
+    o.modifiers.new("Armature", "ARMATURE").object = rig
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    rim = [v.co for e in bm.edges if e.is_boundary for v in e.verts]
+    bm.free()
+    opening = {}
+    for side, sx in (("Left", 1), ("Right", -1)):
+        zs = [c.z for c in rim if c.x * sx > 0]
+        opening[side] = min(zs) if zs else float(V[(V[:, 0] * sx > 0), 2].max())
+    print("SHOES", len(V), "vertices, opening at", {k: round(v - floor, 3) for k, v in opening.items()})
+    return o, opening
+
+
+def _near_feet(rig, P, tops, cover=None):
+    """Per point: within FOOT_REACH of a foot (heel to toe tip) and below its side's cut height, or, outside
+    the leg (over the instep and toes, or wider than an ankle), below the shoe's top there (`cover`: xy KD
+    tree of the shoe's vertices and their heights)."""
+    out = np.zeros(len(P), bool)
+    for side, top in tops.items():
+        a = np.array(rig.data.bones[side + "Foot"].head_local)
+        t = np.array(rig.data.bones[side + "ToeBase"].tail_local)
+        a[2] = t[2] = 0.0
+        q = P.copy()
+        q[:, 2] = 0.0
+        ab = t - a
+        s = ((q - a) @ ab) / max(ab @ ab, 1e-9)
+        sc = np.clip(s, -0.3, 1.0)
+        near = np.linalg.norm(q - (a + sc[:, None] * ab), axis=1) < FOOT_REACH
+        out |= near & (P[:, 2] < top)
+        if cover is not None:
+            kd, z = cover
+            wide = np.linalg.norm(q - a, axis=1) > ANKLE_R
+            for i in np.nonzero(near & ((s > INSTEP) | wide) & ~out)[0]:
+                hits = kd.find_range((P[i, 0], P[i, 1], 0.0), 0.02)
+                if hits and P[i, 2] < max(z[j] for _, j, _ in hits) + 0.005:
+                    out[i] = True
+    return out
+
+
+def cut_feet(shell, rig, tops, shoes):
+    """Remove the statue's feet below the shoes' openings and, over the instep, under the shoes' tops
+    (image-to-3D feet are flippers or stumps; trouser hems lie on them); the holes close inside the shoes.
+    Loose bits left there go too."""
+    import bmesh
+
+    bm = bmesh.new()
+    bm.from_mesh(shell.data)
+    from mathutils.kdtree import KDTree
+
+    S = np.array([v.co[:] for v in shoes.data.vertices])
+    kd = KDTree(len(S))
+    for i, c in enumerate(S):
+        kd.insert((c[0], c[1], 0.0), i)
+    kd.balance()
+    P = np.array([v.co[:] for v in bm.verts])
+    gone = _near_feet(rig, P, tops, (kd, S[:, 2]))
+    doomed = [v for v, g in zip(bm.verts, gone, strict=True) if g]
+    rim = {e.other_vert(v) for v in doomed for e in v.link_edges} - set(doomed)
+    bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+    bm.verts.ensure_lookup_table()
+    loose, seen = [], set()
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        stack, comp = [v], []
+        seen.add(v.index)
+        while stack:
+            x = stack.pop()
+            comp.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y.index not in seen:
+                    seen.add(y.index)
+                    stack.append(y)
+        if len(comp) < 2000 and _near_feet(rig, np.array([c.co[:] for c in comp]),
+                                           {k: z + 0.05 for k, z in tops.items()}).all():
+            loose += comp
+    bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    fill_holes(bm, rim - set(loose))
+    bm.to_mesh(shell.data)
+    bm.free()
+    shell.data.update()
+    print("FEET cut", int(gone.sum()), "statue vertices,", len(loose), "loose")
+    ankle_weights(shell, rig, tops)
+
+
+ANKLE_BLEND = 0.035   # m above the cut over which the statue's leg passes from the foot bone to its own weights
+
+
+def ankle_weights(shell, rig, tops):
+    """The statue's leg end inside a shoe moves with the foot (all Foot at the cut, its own weights
+    ANKLE_BLEND higher), so it stays inside the shoe when the foot turns."""
+    co = np.empty(len(shell.data.vertices) * 3)
+    shell.data.vertices.foreach_get("co", co)
+    P = co.reshape(-1, 3)
+    for side, top in tops.items():
+        near = _near_feet(rig, P, {side: top + ANKLE_BLEND})
+        f = 1 - sstep(top, top + ANKLE_BLEND, P[:, 2])
+        g = shell.vertex_groups.get(side + "Foot") or shell.vertex_groups.new(name=side + "Foot")
+        for i in np.nonzero(near & (f > 1e-3))[0]:
+            v = shell.data.vertices[int(i)]
+            for vg in v.groups:
+                vg.weight *= 1 - f[i]
+            g.add([int(i)], float(f[i]) + sum(vg.weight for vg in v.groups if vg.group == g.index), "REPLACE")
+
+
 def cut_torn(o, before):
     """Where the photo had a hand on a hip or an arm against the body, the generated surface joins them; turning
     the arm to the A-pose then stretches a web between the two. Delete faces with a torn edge (stretched
@@ -429,6 +586,7 @@ def main():
     # full bodies: hands are replaced only on the sides whose arm was placed on the photo's joints
     sides = [sd for sd in ("Left", "Right") if sd + "Hand" in (p.get("apose") or {})]
     hands = template_hands(objs["body"], rig, sides) if p.get("full") and p.get("hands") and sides else None
+    feet = template_feet(rig) if p.get("full") and p.get("shoes") else None
     for role, o in objs.items():
         set_shape(o, f[f"{role}/verts"], f[f"{role}/keys"])
 
@@ -546,6 +704,11 @@ def main():
         repose(rig, [shell], p["apose"], json.load(open(p["axes"])))
         if hands is not None:
             place_hands(hands[0], rig, hands[1], p["hands"]["texture"])
+        if feet is not None:                 # soles where the statue's feet stood: the floor stays put
+            co = np.empty(len(shell.data.vertices) * 3)
+            shell.data.vertices.foreach_get("co", co)
+            shoes, opening = make_shoes(rig, feet, p["shoes"], float(co[2::3].min()))
+            cut_feet(shell, rig, {s: z - SHOE_TUCK for s, z in opening.items()}, shoes)
 
     # the avatar is a bust, but players such as TalkingHead stand the lowest skinned point on the floor:
     # two sub-millimetre triangles on the toes keep that point at the feet (full bodies have real feet)

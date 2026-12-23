@@ -319,3 +319,14 @@ that moves the index fingertip to the palm side, then a small search over the in
 angles for the pose that brings thumb and index tips together (about 11 mm between the joint points on the
 template and the test avatars). `solve` gained a "curl" target: a turn about an axis that the parent bone
 carries, for finger joints.
+
+## Full body: template shoes
+
+Generated feet were flat flippers or sock-like stumps, and painting shoe colour on them did not help. When
+the photo shows shoes (label 5 at the feet, more than skin), the statue's feet are cut below the ankle and
+MPFB's CC0 `shoes05` sneaker (without its sock) is put on the fitted foot bones like the template hands:
+scaled with the foot, its sole snapped to the old lowest point, skinned to Foot/ToeBase, and tinted to the
+median shoe colour of the photo (its own light and dark pattern kept). Trouser flaps lying over the shoe
+are cut too, and the leg end inside the shoe follows the foot. The texture step's shoe fill is gone; it
+only painted socks. Left: one colour per shoe, one shape for every shoe, ragged trouser hems where they are
+cut over the shoe.

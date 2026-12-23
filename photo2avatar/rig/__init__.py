@@ -21,6 +21,7 @@ from .. import blender
 from ..post import load_landmarks
 from ..post.texture import save_png, welded
 from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
+from .shoes import SHOE_ASSET, build_shoes, shoe_colour
 from .template import Template, ensure_template
 from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture, recolour_eye
 
@@ -291,8 +292,14 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
                                          tpl.mpfb_data / "skins" / HAND_SKIN, work / "hands.png",
                                          pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints),
                                          hand_uv=template_hand_uv(tpl))
+    shoes = None
+    shoe_rgb = shoe_colour(rgba, np.asarray(Image.open(prep_dir / "parts.png"))) if full else None
+    asset = tpl.mpfb_data / "clothes" / SHOE_ASSET
+    if shoe_rgb is not None and (asset / f"{SHOE_ASSET}.obj").exists():
+        shoes = build_shoes(asset, tpl.data["body/verts"].astype(float), names,
+                            tpl.data["bones/head"].astype(float), shoe_rgb, work)
     params = {
-        "full": full, "apose": apose, "hands": hands,
+        "full": full, "apose": apose, "hands": hands, "shoes": shoes,
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
         "eye_texture": str(eye_path), "shell": str(work / "shell.glb"),
         "axes": str(tpl.dir / "rig" / "axes.json"), "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
@@ -307,6 +314,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
             "iris_rgb": None if iris is None else [round(float(c), 3) for c in iris],
             "shell_faces": int(keep_faces.sum()), "statue_faces": len(statue.faces),
             "lift_m": round(float(lift[1]), 4), "body": "full" if full else "bust",
+            "shoes": None if shoes is None else shoes["colour"],
             "hips_y": round(float(f.bone_head[names.index("Hips"), 1]), 4),
             "joints": {k: [round(float(x), 4) for x in v] for k, v in joints.items()}}
     (out / "rig.json").write_text(json.dumps(info, indent=1))

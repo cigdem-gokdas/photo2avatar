@@ -56,8 +56,9 @@ steps with guidance 7 the rounding differences grow, and the final shapes differ
 size. This is an engineering note, not legal advice.
 
 Other models and assets: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter (Apache-2.0),
-MakeHuman / MPFB assets (CC0), TalkingHead's MPFB rig and weights (CC0, by Mika Suominen; its bone axis
-table is read from the MIT-licensed add-on), glTF-Transform for compression (MIT, run with `npx`).
+MakeHuman / MPFB assets (CC0: the template body, skin, eyes, and the `shoes05` sneaker; MakeHuman clothes
+released as CC0 in 2020 by Data Collection AB, Joel Palmius and Jonas Hauquier), TalkingHead's MPFB rig and
+weights (CC0, by Mika Suominen; its bone axis table is read from the MIT-licensed add-on), glTF-Transform for compression (MIT, run with `npx`).
 
 ## Photo preparation
 
@@ -165,6 +166,10 @@ four gestures and reports skin stretch, feet on the floor and hands attached (pl
   The photo's hands are kept out of the texture, and arm weights are held to each arm bone, so a hand that
   rested on a skirt does not drag it along. Where an arm touched the body in the photo, the stretched surface
   between them is cut and closed.
+- Generated feet are flat flippers or sock-like stumps, so when the photo shows shoes they are cut below the
+  ankle and replaced by a template sneaker (MPFB's `shoes05`, CC0, without its sock) on the foot bones,
+  tinted to the photo's shoe colour and standing where the statue's feet stood. Bare or hidden feet keep the
+  statue's own.
 
 TalkingHead's standing poses place the hips 1.0 m above the floor, which suits people around 1.75 m. The
 viewer scales that to the avatar's own hip height (`hips_y` in `avatar/rig.json`); in your own page do the
