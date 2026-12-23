@@ -1,6 +1,6 @@
 // Close-ups of an avatar's face in TalkingHead's light: blinks, visemes and expressions, several angles.
 //   (uses the packages of scripts/talkinghead_check: run npm install there first)
-//   node run.mjs path/to/avatar.glb outdir [--look clay|parts] [--only blink,aa]
+//   node run.mjs path/to/avatar.glb outdir [--look clay|parts] [--only blink,aa] [--opt '{"lightDirectIntensity":10}']
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { chromium } = createRequire(resolve(here, "../talkinghead_check/run.mjs"))("playwright");
 const argv = process.argv.slice(2);
 const val = n => { const i = argv.indexOf(n); return i < 0 ? null : argv.splice(i, 2)[1]; };
-const look = val("--look"), only = val("--only")?.split(",");
+const look = val("--look"), opt = val("--opt"), only = val("--only")?.split(",");
 const [glb, out] = argv;
 if (!glb || !out) { console.error("usage: node run.mjs avatar.glb outdir"); process.exit(2); }
 const both = (k, v) => ({ [k + "Left"]: v, [k + "Right"]: v });
@@ -39,7 +39,7 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.once("listening", r));
 const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
-await page.goto(`http://127.0.0.1:${server.address().port}/sheet.html${look ? "?look=" + look : ""}`);
+await page.goto(`http://127.0.0.1:${server.address().port}/sheet.html?${new URLSearchParams({ ...(look && { look }), ...(opt && { opt }) })}`);
 await page.waitForFunction(() => window.state?.ready || window.state?.error, null, { timeout: 120000 });
 const err = await page.evaluate(() => window.state.error);
 if (err) { console.error(err); process.exit(1); }

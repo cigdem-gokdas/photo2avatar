@@ -96,7 +96,9 @@ def test_motions_on_the_template():
     line = next(x for x in out.splitlines() if x.startswith("RESULT "))
     r = json.loads(line[7:])
     assert r["made"] == ["idle", "nod", "shake", "wave", "turn", "ok"]
-    assert r["hand_above_head"] > 0.05                        # the waving hand is up
+    # the waving wrist is level with the base of the skull, so the hand is beside the head; any higher and the
+    # upper arm pulls the shirt up with it
+    assert -0.03 < r["hand_above_head"] < 0.1
     assert r["hips_forward_y"] > 0.9                          # halfway through the turn the hips face backwards
     assert r["tracks"]["wave"] == ["Head", "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm",
                                    "RightHand", "RightShoulder", "Spine2"]

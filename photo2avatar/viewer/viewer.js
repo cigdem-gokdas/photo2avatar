@@ -64,7 +64,9 @@ else $("statue").innerHTML = '<p class="status">no statue</p>';
 // --- avatar ---------------------------------------------------------------------------------------------
 const full = info.body === "full";
 const head = new TalkingHead($("avatar"), {
-  ttsEndpoint: "none", lipsyncModules: ["en", "tr"], cameraView: full ? "full" : "head", avatarMood: "neutral" });
+  ttsEndpoint: "none", lipsyncModules: ["en", "tr"], cameraView: full ? "full" : "head", avatarMood: "neutral",
+  // white and softer than TalkingHead's default, whose strong blue rim light turned hair and clothes purple
+  lightDirectColor: 0xffffff, lightDirectIntensity: 10, lightAmbientIntensity: 1.5 });
 // TalkingHead's standing poses put the hips at 1.0 m (its sample avatars are ~1.75 m tall): scale that to this
 // avatar's own hip height so a shorter or taller person stands on the floor
 if (full && info.hips_y) {

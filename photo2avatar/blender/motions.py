@@ -7,11 +7,11 @@ needs get tracks: players such as TalkingHead keep driving the rest (breathing, 
 
     idle  (4 s loop)  breathing and a slight sway, for players without their own idle; full bodies
                       also lower their arms from the A-pose to hang beside the body
-    wave  (3 s)       full body: the right hand up, palm forward, waving
+    wave  (3.5 s)     full body: the right hand up, palm forward, waving
     turn  (4 s)       full body: a full turn in place on eight steps, pivoting on the planted foot
     nod   (1.5 s)     yes: two nods
     shake (1.5 s)     no: the head turns side to side
-    ok    (2.8 s)     full body: the right hand up, thumb and index finger in a ring
+    ok    (3 s)       full body: the right hand up, thumb and index finger in a ring
 """
 
 import math
@@ -173,8 +173,9 @@ def idle(rig, down=None):
 
 
 def wave(rig, down=None):
-    """Right hand up, palm to the front, three waves from the elbow."""
-    arm_up = Vector((-0.82, -0.12, 0.45))
+    """Right hand up beside the head, palm to the front, three waves from the elbow. The upper arm stays a
+    little below the shoulder: raised higher, a shirt that is one surface with the arm stretched like a sail."""
+    arm_up = Vector((-0.8, -0.3, -0.22))
     fore = Vector((0.12, -0.12, 1.0))
     medial = Vector((1.0, 0.0, 0.0))                 # thumb side of the right hand points to the body's middle
 
@@ -195,14 +196,16 @@ def wave(rig, down=None):
     raised, out_, in_ = (pose(0.0) | _hang(left, 1)), (pose(-0.32) | _hang(left, 0.5)), (pose(0.28) | left)
     names = set(raised) | set(out_) | set(in_)
     rest = {n: down.get(n, Quaternion()) for n in names}
-    frames = {0: rest, 12: raised}
-    f = 12
+    half = rest | half_raised(rig) | _hang(left, 0.5)
+    frames = {0: rest, 8: half, 17: raised}
+    f = 17
     for _ in range(3):
         frames[f + 7] = out_
         frames[f + 14] = in_
         f += 14
     frames[f + 6] = raised
-    frames[f + 18] = rest
+    frames[f + 15] = half
+    frames[f + 25] = rest
     return _key(rig, "wave", frames)
 
 
@@ -273,6 +276,15 @@ def _posed_heads(rig, quats: dict, names) -> dict:
     return out
 
 
+def half_raised(rig) -> dict:
+    """The right arm on its way up or down: elbow by the side, forearm to the front, palm inwards. Straight
+    from hanging to raised, the arm swung out sideways with the palm turning up."""
+    up = Vector((0.0, 0.0, 1.0))
+    fore = Vector((-0.12, -1.0, 0.1))
+    return solve(rig, {"RightArm": ("aim", Vector((-0.3, -0.12, -0.95)), None),
+                       "RightForeArm": ("aim", fore, up), "RightHand": ("aim", fore, up)})
+
+
 def ok_sign(rig, down=None):
     """Full body: the right hand up in front of the shoulder, palm forward, thumb and index finger in a ring,
     the other fingers up. Finger bend directions and the thumb's reach are solved on this rig: the curl that
@@ -327,8 +339,9 @@ def ok_sign(rig, down=None):
     sign_pose = solve(rig, arm | fingers(sign, (0.7 * k, 0.85 * k, 0.65 * k)) | thumb(best[1], best[2]))
     left = {k: q for k, q in (down or {}).items() if k.startswith("Left")}
     rest = {n: (down or {}).get(n, Quaternion()) for n in sign_pose}
-    frames = {0: rest | _hang(left, 0), 14: sign_pose | _hang(left, 1), 50: sign_pose | _hang(left, 0.3),
-              66: rest | _hang(left, 0)}
+    half = rest | half_raised(rig) | _hang(left, 0.5)
+    frames = {0: rest | _hang(left, 0), 8: half, 18: sign_pose | _hang(left, 1), 54: sign_pose | _hang(left, 0.3),
+              64: half, 73: rest | _hang(left, 0)}
     act = _key(rig, "ok", frames)
     print("OK_SIGN finger sign", sign, "thumb", best[1:], "tip gap mm", round(best[0] * 1000, 1))
     return act

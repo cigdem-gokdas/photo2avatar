@@ -14,7 +14,8 @@ import { TalkingHead } from "talkinghead";
 window.state = { ready: false, error: null };
 try {
   const head = window.head = new TalkingHead(document.getElementById("avatar"),
-    { ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: "head", modelPixelRatio: 1 });
+    { ttsEndpoint: "none", lipsyncModules: ["en"], cameraView: "head", modelPixelRatio: 1,
+      ...JSON.parse(new URLSearchParams(location.search).get("opt") || "{}") });
   await head.showAvatar({ url: "/avatar.glb", body: "M", lipsyncLang: "en", avatarMood: "neutral" });
   await new Promise(r => setTimeout(r, 800));
   head.stop();

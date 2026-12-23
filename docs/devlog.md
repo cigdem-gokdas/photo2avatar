@@ -351,3 +351,11 @@ the earlier Blender turnarounds hid:
 - Shape-key normals are exported, statue skin inside the face outline is always removed, and the tongue,
   teeth and lashes are darker: a viewer has no shadow inside the mouth. Eyes too small to read get a plain
   brown instead of a red one.
+
+## Motions: how the arm gets there
+
+Sampled frame by frame, `wave` and `ok` had good end poses and an odd way there: the straight arm swung out
+sideways with the palm turning up, and in the wave the upper arm rose so high that the shirt stretched like a
+sail. The hand now goes up in front of the body with the elbow by the side (`half_raised`), and the wave keeps
+the upper arm just below the shoulder. The viewer has a white, softer key light: TalkingHead's default is a
+strong blue one from the side, which made hair and clothes look purple.
