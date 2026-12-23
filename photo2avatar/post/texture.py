@@ -276,7 +276,7 @@ def welded(m: trimesh.Trimesh, tol: float = 1e-6) -> tuple[trimesh.Trimesh, np.n
 
 def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray,
                  rgba: np.ndarray, proj, parts: np.ndarray | None = None,
-                 hair_above_y: float | None = None) -> tuple[np.ndarray, dict]:
+                 hair_above_y: float | None = None, back_of_head: tuple | None = None) -> tuple[np.ndarray, dict]:
     """low: decimated mesh with UVs; occlusion is tested against it too, because the baked texel positions lie
     on it (testing them against the dense mesh blocked concave spots such as eye sockets, where the decimated
     surface sits a few millimetres behind the dense one). `dense` is unused and kept for API stability.
@@ -316,7 +316,12 @@ def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarra
         if hair_above_y is not None and (hair_n > 50 or hair_px.sum() > 300):
             # hidden surface above the brows is hair: from the visible hair, or with too little of it in
             # view (hair pulled back), the photo's hair colour
-            target = ~known & (weld.vertices[:, 1] > hair_above_y)
+            V = weld.vertices
+            target = ~known & (V[:, 1] > hair_above_y)
+            if back_of_head is not None:
+                # and the back of the skull down to the nape: behind the ears, within the head's width
+                nape_y, ear_z, cx, half_w = back_of_head
+                target |= ~known & (V[:, 1] > nape_y) & (V[:, 2] < ear_z) & (np.abs(V[:, 0] - cx) < half_w)
             if hair_n > 50:
                 vcol[target] = harmonic_fill(weld, np.where(hair_src[:, None], vc, 0.0), hair_src)[target]
             else:

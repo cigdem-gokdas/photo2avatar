@@ -280,3 +280,9 @@ photos came out a light hazel. Now the nearest texture keeps its iris pattern (l
 relative to its median) and takes its colour from the photo: hue half the photo's, half the texture's own
 (the photo's is tinted by skin, lids and blur), brightness the photo's, darkened a quarter for the eye
 shader's gloss.
+
+## Texture: the back of the head
+
+Hidden surface above the brows was already filled from the hair, but the lower half of the back of the
+skull took skin from the neck and face. Now hidden surface above the upper lip, behind the ears and within
+the head's width is hair too: the nape lies about as high as the mouth.

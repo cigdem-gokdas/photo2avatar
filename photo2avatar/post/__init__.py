@@ -23,6 +23,9 @@ from .clean import clean
 from .texture import make_texture, mask_hands, save_png
 
 BROWS = [105, 334, 66, 296]          # MediaPipe face mesh: upper brow points
+MOUTH_TOP = 0                        # upper lip, middle: the nape lies about this high
+EAR_L, EAR_R = 454, 234              # face oval at the ears
+HEAD_WIDTH = 1.15                    # the back of the skull is a little wider than ear to ear
 
 
 def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, faces: int = 60000,
@@ -71,9 +74,15 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
     low = trimesh.load(work / "uv.glb", force="mesh", process=False)
     brow_y = float(np.nanmean(lm[BROWS, 1])) if np.isfinite(lm[BROWS, 1]).any() else None
+    back_of_head = None
+    if np.isfinite(lm[[MOUTH_TOP, EAR_L, EAR_R]]).all():
+        ears = lm[[EAR_L, EAR_R]]
+        back_of_head = (float(lm[MOUTH_TOP, 1]), float(ears[:, 2].min()), float(ears[:, 0].mean()),
+                        float(abs(ears[0, 0] - ears[1, 0])) * 0.5 * HEAD_WIDTH)
     tex_rgba = mask_hands(rgba, face_meta["pose"]) if full and face_meta.get("pose") else rgba
     albedo, stats = make_texture(low, c.mesh, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
-                                 tex_rgba, photo_map, parts=parts, hair_above_y=brow_y)
+                                 tex_rgba, photo_map, parts=parts, hair_above_y=brow_y,
+                                 back_of_head=back_of_head)
     save_png(albedo, out / "albedo.png")
     low.visual = trimesh.visual.TextureVisuals(
         uv=low.visual.uv,
