@@ -102,6 +102,10 @@ def mask_hands(rgba: np.ndarray, pose: dict) -> np.ndarray:
     return out
 
 
+SHALLOW_M = 0.006            # an occluder closer than this in front of a point does not hide it ...
+SHALLOW_FACING = 0.6         # ... where the point faces the camera (hair behind a shoulder does not)
+
+
 def photo_weight(mesh: trimesh.Trimesh, P: np.ndarray, N: np.ndarray, rgba: np.ndarray,
                  proj) -> tuple[np.ndarray, np.ndarray]:
     """(weight in [0, 1], photo colour) for surface points P with normals N."""
@@ -110,7 +114,24 @@ def photo_weight(mesh: trimesh.Trimesh, P: np.ndarray, N: np.ndarray, rgba: np.n
     blocked = np.zeros(len(P), bool)
     if len(cand):
         o = P[cand] + N[cand] * EPS
-        blocked[cand] = mesh.ray.intersects_any(o, np.tile([0.0, 0.0, 1.0], (len(cand), 1)))
+        loc, ray, tri = mesh.ray.intersects_location(o, np.tile([0.0, 0.0, 1.0], (len(cand), 1)),
+                                                     multiple_hits=True)
+        # a surface only millimetres behind the one the camera sees (legs inside a skirt, poking through it
+        # in places) shows the same pixel: it takes the photo's colour too, or it paints streaks through the
+        # front one. Every surface in front must be that close, and the frontmost must face the camera (one
+        # facing away is the back of a body the point is behind); hair behind a shoulder, facing sideways,
+        # stays hidden.
+        dz = loc[:, 2] - o[ray, 2]
+        n = len(cand)
+        deepest = np.full(n, -np.inf)
+        np.maximum.at(deepest, ray, dz)
+        front_tri = np.full(n, -1)
+        order = np.argsort(dz)
+        front_tri[ray[order]] = tri[order]                 # the last write per ray is its frontmost hit
+        hit = deepest > -np.inf
+        shallow = (hit & (deepest < SHALLOW_M) & (N[cand, 2] >= SHALLOW_FACING)
+                   & (mesh.face_normals[front_tri.clip(0), 2] >= SHALLOW_FACING))
+        blocked[cand] = hit & ~shallow
     uv = proj.px(P)
     s = bilinear(rgba, uv)
     w = w * ~blocked * smoothstep(0.85, 0.98, s[:, 3])
@@ -305,6 +326,8 @@ def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarra
         lab[known & (lab == 0)] = -1                 # visible but on the background label: its own group
         lab = split_garments(lab, known, vc, weld.vertices)
         photo_lab = parts[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)].astype(int)
+        # pixels masked out (hands resting on clothes) say nothing about the surface behind them
+        photo_lab[rgba[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1), 3] < 0.5] = -99
         # skin carries onto the back only where it wraps round (arms, neck, a bare midriff), not behind an
         # open collar
         wraps = wrapping_skin(parts, rgba[..., 3])

@@ -286,3 +286,13 @@ shader's gloss.
 Hidden surface above the brows was already filled from the hair, but the lower half of the back of the
 skull took skin from the neck and face. Now hidden surface above the upper lip, behind the ears and within
 the head's width is hair too: the nape lies about as high as the mouth.
+
+## Texture: legs inside a skirt, hand colour
+
+Selin's skirt kept skin-coloured streaks after the hand mask: the legs inside the generated skirt poke
+through its front in places, and the skirt texels just behind them counted as hidden and were filled from
+the legs. A point now counts as seen when every surface in front of it is within 6 mm, both face the
+camera, and the frontmost is itself unblocked; hair hanging behind a shoulder or the back of a shirt stays
+hidden. Masked hand pixels no longer bias the part labels. The template hands were tinted against the
+median of the whole MPFB skin texture, which is mostly its flat background; now against the hands' own
+texels, which brings them from pale to the forearm's colour.

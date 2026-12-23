@@ -115,8 +115,20 @@ def forearm_albedo(statue: trimesh.Trimesh, joints: dict) -> np.ndarray | None:
     return np.median(px, 0)
 
 
+def template_hand_uv(tpl) -> np.ndarray:
+    """UVs of the template's hand triangles (beyond the wrists), where the hands sample the skin texture."""
+    d = tpl.data
+    names = list(d["bones/names"])
+    V, T = d["body/verts"], d["body/tris"]
+    hand = np.zeros(len(V), bool)
+    for side in ("Left", "Right"):
+        wx = d["bones/head"][names.index(side + "Hand")][0]
+        hand |= V[:, 0] * np.sign(wx) > abs(wx)
+    return d["body/uv"][hand[T].all(1)].reshape(-1, 2)
+
+
 def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: Path, pose: dict | None = None,
-                 arm_albedo: np.ndarray | None = None, size: int = 1024) -> list:
+                 arm_albedo: np.ndarray | None = None, size: int = 1024, hand_uv: np.ndarray | None = None) -> list:
     """MPFB's CC0 skin texture (for the template hands, which keep the template's UVs) tinted in linear light
     to the skin colour near the hands: the statue's bare forearms when the photo shows them, else the photo's
     skin. Returns that colour."""
@@ -132,7 +144,11 @@ def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: P
     else:                                        # an MPFB data layout without that skin: a flat colour
         base = np.full((size, size, 3), 0.7)
     bl = lin(base)
-    ref = np.median(bl[bl.sum(-1) > 0.15], 0)
+    if hand_uv is not None and len(hand_uv) > 50:     # the hands' own part of the skin: lighter than the rest
+        px = (hand_uv * (size - 1)).round().astype(int).clip(0, size - 1)
+        ref = np.median(bl[size - 1 - px[:, 1], px[:, 0]], 0)
+    else:
+        ref = np.median(bl[bl.sum(-1) > 0.15], 0)
     out = (bl * (lin(target) / np.maximum(ref, 1e-4))).clip(0, 1)
     out = np.where(out <= 0.0031308, out * 12.92, 1.055 * out ** (1 / 2.4) - 0.055)
     save_png(out, out_png)
@@ -235,7 +251,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         hands = {"texture": str(work / "hands.png")}
         hands["skin_rgb"] = hand_texture(rgba, np.asarray(Image.open(prep_dir / "parts.png")),
                                          tpl.mpfb_data / "skins" / HAND_SKIN, work / "hands.png",
-                                         pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints))
+                                         pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints),
+                                         hand_uv=template_hand_uv(tpl))
     params = {
         "full": full, "apose": apose, "hands": hands,
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
