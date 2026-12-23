@@ -629,6 +629,16 @@ def main():
     for node in eyes.active_material.node_tree.nodes:
         if node.type == "TEX_IMAGE":
             node.image = image(p["eye_texture"])
+    for role, tex in (p.get("inner") or {}).items():
+        for node in objs[role].active_material.node_tree.nodes:
+            if node.type == "TEX_IMAGE":
+                node.image = image(tex)
+            elif node.type == "BSDF_PRINCIPLED":
+                node.inputs["Specular IOR Level"].default_value = 0.1
+                node.inputs["Roughness"].default_value = 0.8
+                if role != "lashes":                         # solid: no alpha blending inside the mouth
+                    for link in list(node.inputs["Alpha"].links):
+                        objs[role].active_material.node_tree.links.remove(link)
 
     # hair and clothes from the statue, skinned to head / neck / upper spine
     before = set(bpy.data.objects)
@@ -731,6 +741,106 @@ def main():
     export(p)
 
 
+FOLLOW_M = (0.008, 0.03)     # statue skin this near the template head moves with the face, fading out
+BLEND_NORMAL_M = (0.002, 0.012)   # ... and shades like it
+
+
+def follow_face(shell, body, hair_npy):
+    """Statue skin next to the template face (jaw, throat, temples) takes the face's shape keys, fading out
+    with distance: without them the chin opened over a rim of still skin, a dark crack under the mouth in
+    every "a". Those faces become their own small mesh, so the rest of the outfit carries no morph data.
+    Its normals blend into the template's, so the border between the two does not show as an edge."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from mathutils.kdtree import KDTree
+
+    bm_, sm = body.data, shell.data
+    n, nb = len(sm.vertices), len(bm_.vertices)
+    co = np.empty(n * 3, np.float32)
+    sm.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    bco = np.empty(nb * 3, np.float32)
+    bm_.vertices.foreach_get("co", bco)
+    bco = bco.reshape(-1, 3)
+    bn = np.array([v.normal for v in bm_.vertices])
+    bm_.calc_loop_triangles()
+    tris = np.array([t.vertices for t in bm_.loop_triangles])
+    tree = BVHTree.FromPolygons([Vector(v) for v in bco], tris.tolist())
+    hair = np.zeros(n, bool)
+    pts = b(np.load(hair_npy)) if hair_npy and os.path.exists(hair_npy) else np.zeros((0, 3))
+    if len(pts):
+        kd = KDTree(len(pts))
+        for i, q in enumerate(pts):
+            kd.insert(q, i)
+        kd.balance()
+        hair = np.array([kd.find(q)[2] < 0.002 for q in co])
+    near = np.nonzero(co[:, 2] > bco[:, 2].min() - FOLLOW_M[1])[0]
+    w, bary, tri = np.zeros(n), np.zeros((n, 3)), np.zeros((n, 3), int)
+    wn = np.zeros(n)
+    for i in near:
+        loc, _, t, dist = tree.find_nearest(Vector(co[i]), FOLLOW_M[1])
+        if t is None:
+            continue
+        tri[i] = tris[t]
+        A, B, C = bco[tris[t]]
+        M = np.array([B - A, C - A]).T
+        u, *_ = np.linalg.lstsq(M, np.array(loc) - A, rcond=None)
+        bary[i] = [1 - u.sum(), u[0], u[1]]
+        w[i] = 0.0 if hair[i] else 1 - float(sstep(*FOLLOW_M, dist))
+        wn[i] = 0.0 if hair[i] else 1 - float(sstep(*BLEND_NORMAL_M, dist))
+
+    # normals: the shell's own smooth ones, blended into the template's near it
+    own = np.array([v.normal for v in sm.vertices])
+    tn = (bn[tri] * bary[..., None]).sum(1)
+    tn /= np.linalg.norm(tn, axis=1, keepdims=True) + 1e-9
+    wn *= (own * tn).sum(1) > 0.2
+    nn = own * (1 - wn[:, None]) + tn * wn[:, None]
+    nn /= np.linalg.norm(nn, axis=1, keepdims=True) + 1e-9
+
+    deltas = {}
+    for kb in bm_.shape_keys.key_blocks[1:]:
+        k = np.empty(nb * 3, np.float32)
+        kb.data.foreach_get("co", k)
+        d = k.reshape(-1, 3) - bco
+        ds = (d[tri] * bary[..., None]).sum(1) * w[:, None]
+        if np.abs(ds).max() > 1e-4:
+            deltas[kb.name] = ds
+    moved = np.zeros(n, bool)
+    for ds in deltas.values():
+        moved |= np.abs(ds).max(1) > 5e-5
+    sm.polygons.foreach_set("use_smooth", [True] * len(sm.polygons))
+    if not moved.any():
+        sm.normals_split_custom_set_from_vertices(nn.tolist())
+        return None
+    # a split of the outfit: the moving faces in a mesh of their own (vertex order and groups are kept)
+    skin = shell.copy()
+    skin.data = sm.copy()
+    skin.name = skin.data.name = "outfit_face"
+    bpy.context.scene.collection.objects.link(skin)
+    fv = [list(q.vertices) for q in sm.polygons]
+    part = np.array([moved[q].any() for q in fv])
+    import bmesh
+    for o, drop in ((shell, part), (skin, ~part)):
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        idx = bm.verts.layers.int.new("src")
+        for v in bm.verts:
+            v[idx] = v.index
+        bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.nonzero(drop)[0]], context="FACES")
+        src = np.array([v[idx] for v in bm.verts])
+        bm.to_mesh(o.data)
+        bm.free()
+        o.data.normals_split_custom_set_from_vertices(nn[src].tolist())
+        if o is skin:
+            o.shape_key_add(name="Basis")
+            for name, ds in deltas.items():
+                kb = o.shape_key_add(name=name)
+                kb.data.foreach_set("co", (co[src] + ds[src]).astype(np.float32).ravel())
+    print("FOLLOW", int(part.sum()), "faces,", len(deltas), "keys")
+    return skin
+
+
 def add_motions(p):
     """Our own animations (motions.py, next to this file) into the GLB; `motions: false` in params skips them."""
     if p.get("motions") is False:
@@ -745,12 +855,13 @@ def add_motions(p):
 
 
 def export(p):
+    follow_face(bpy.data.objects["outfit"], bpy.data.objects["body"], p.get("hair"))
     made = add_motions(p)
     for o in bpy.context.scene.objects:
         o.select_set(True)
     bpy.ops.export_scene.gltf(
         filepath=p["out"], export_format="GLB", use_selection=False,
-        export_skins=True, export_morph=True, export_morph_normal=False, export_morph_tangent=False,
+        export_skins=True, export_morph=True, export_morph_normal=True, export_morph_tangent=False,
         export_yup=True, export_texcoords=True, export_normals=True, export_tangents=False,
         export_animations=bool(made), export_animation_mode="NLA_TRACKS", export_force_sampling=True,
         export_frame_step=2, export_anim_single_armature=True, export_morph_animation=False,

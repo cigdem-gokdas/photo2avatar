@@ -107,15 +107,69 @@ def test_motions_on_the_template():
     assert r["nod_down"] > 0.15                                # the nod tips the face down
 
 
-def test_sphere_fit():
-    from photo2avatar.rig.fit import _sphere
+def _eye_scene():
+    """Two rings of skin points round two eyes, as the arrays eye_blocks takes."""
+    a = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    ring = np.c_[0.02 * np.cos(a), 0.012 * np.sin(a), np.zeros(40)]
+    V = np.vstack([ring + [-0.032, 0, 0], ring + [0.032, 0, 0]])
+    reg = {"eye_ring": np.ones(80, bool), "face": np.ones(80, bool)}
+    return V, reg, np.array([[-0.032, 0, -0.01], [0.032, 0, -0.01]])
 
-    rng = np.random.default_rng(0)
-    d = rng.normal(size=(200, 3))
-    d = d[d[:, 2] > 0]                                       # only the front cap, like the eye's cornea
-    P = np.array([0.03, 1.55, 0.12]) + 0.012 * d / np.linalg.norm(d, axis=1, keepdims=True)
-    c, r = _sphere(P)
-    assert np.allclose(c, [0.03, 1.55, 0.12], atol=1e-6) and abs(r - 0.012) < 1e-6
+
+def test_eye_blocks_scale_and_move_each_eye_as_one_piece():
+    from photo2avatar.rig.fit import eye_blocks
+
+    V, reg, c = _eye_scene()
+    X = V.copy()
+    X[:40] = c[0] + 1.1 * (V[:40] - c[0]) + [0.003, 0.001, -0.002]
+    X[40:] += [0.0, 0.0, 0.004]
+    right, left = eye_blocks(V, V, X, reg, c, np.ones(80, bool), np.eye(3))
+    assert np.isclose(right["k"], 1.1) and np.allclose(right["move"], [0.003, 0.001, -0.002])
+    assert np.isclose(left["k"], 1.0) and np.allclose(left["move"], [0.0, 0.0, 0.004])
+
+
+def test_eye_under_a_fringe_mirrors_the_other():
+    from photo2avatar.rig.fit import eye_blocks
+
+    V, reg, c = _eye_scene()
+    X = V + [0.002, 0.001, -0.003]
+    trust = np.r_[np.zeros(40, bool), np.ones(40, bool)]        # the right eye's ring is hair
+    right, left = eye_blocks(V, V, X, reg, c, trust, np.eye(3))
+    assert np.allclose(left["move"], [0.002, 0.001, -0.003])
+    assert np.allclose(right["move"], [-0.002, 0.001, -0.003])
+
+
+def test_mouth_lining_goes_back_behind_the_skin():
+    from photo2avatar.rig.fit import seat_cavity, skin_depth
+
+    def sheet(z):
+        g = np.linspace(-0.03, 0.03, 13)
+        x, y = np.meshgrid(g, g)
+        i = np.arange(12 * 13).reshape(12, 13)[:, :12].ravel()
+        return np.c_[x.ravel(), y.ravel(), np.full(169, z)], np.vstack([np.c_[i, i + 1, i + 13],
+                                                                       np.c_[i + 1, i + 14, i + 13]])
+    (A, ta), (B, tb) = sheet(0.0), sheet(-0.01)                # skin, and the lining 1 cm behind it
+    V, T = np.vstack([A, B]), np.vstack([ta, tb + len(A)])
+    cavity = np.r_[np.zeros(len(A), bool), np.ones(len(B), bool)]
+    reg = {"face": ~cavity, "lips": np.zeros(len(V), bool), "cavity": cavity}
+    X = V.copy()
+    X[~cavity, 2] -= 0.015                                      # the fit sank the skin past the lining
+    assert seat_cavity(V, X, T, reg, np.eye(3), 1.0) > 0.007
+    inner = np.abs(X[cavity][:, :2]).max(1) < 0.028
+    d = skin_depth(X[cavity][inner], X, ta, np.array([0.0, 0.0, 1.0]))
+    assert (d > 0.0029).all()
+
+
+def test_tone_texture_scales_in_linear_light(tmp_path):
+    from PIL import Image
+
+    from photo2avatar.rig.texture import tone_texture
+
+    Image.new("RGBA", (8, 8), (188, 188, 188, 90)).save(tmp_path / "a.png")      # 188 is 0.5 in linear light
+    tone_texture(tmp_path / "a.png", tmp_path / "b.png", (0.5, 0.5, 0.0), 4)
+    out = Image.open(tmp_path / "b.png")
+    r, g, b, a = out.getpixel((1, 1))
+    assert out.size == (4, 4) and abs(r - 137) <= 1 and r == g and b == 0 and a == 90
 
 
 def test_recolour_eye_keeps_pattern_takes_colour(tmp_path):

@@ -37,3 +37,17 @@ def test_no_person_keeps_matte():
     alpha, _ = scene()
     r = isolate_person(alpha, np.zeros_like(alpha, np.uint8), (80, 20, 120, 60), margin_px=3)
     assert not r.person_found and np.array_equal(r.alpha, alpha)
+
+
+def test_relabel_hair_takes_a_lit_fringe_but_not_a_hat_or_a_mug():
+    from photo2avatar.prep.mask import relabel_hair
+
+    lab = np.zeros((60, 60), np.uint8)
+    rgb = np.zeros((60, 60, 3))
+    lab[10:30, 5:15], rgb[10:30, 5:15] = 1, (0.40, 0.39, 0.38)            # hair in shade
+    lab[10:20, 15:30], rgb[10:20, 15:30] = 5, (0.78, 0.77, 0.76)          # its lit fringe, called accessory
+    lab[2:10, 5:15], rgb[2:10, 5:15] = 5, (0.70, 0.15, 0.15)              # a red hat touching the hair
+    lab[50:58, 5:15], rgb[50:58, 5:15] = 5, (0.60, 0.59, 0.58)            # a grey mug below the chin
+    out = relabel_hair(lab, rgb, chin_y=40)
+    assert (out[10:20, 15:30] == 1).all()
+    assert (out[2:10, 5:15] == 5).all() and (out[50:58, 5:15] == 5).all()

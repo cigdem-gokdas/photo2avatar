@@ -20,7 +20,7 @@ from .template import Template
 
 FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
              148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
-CHIN, MOUTH_L, MOUTH_R = 152, 291, 61
+CHIN, MOUTH_L, MOUTH_R, NOSE_BASE = 152, 291, 61, 2
 # eye contours: lids on a clay render are guesses, so only the corners take part in the fit and the lids
 # keep the template's shape (closed-looking statue eyes would otherwise close the template's lids)
 EYE_RINGS = ([33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
@@ -33,6 +33,12 @@ UNRELIABLE = sorted(EYES | LIPS_INNER)
 INSET_M = 0.003          # hidden template surface sits this far inside the statue ...
 INSET_NEAR_M = 0.0006    # ... but only this far right outside the face oval, ramping up over
 INSET_RAMP_M = 0.02      # this distance, so the statue's cut edge lies on it without a visible step
+EYE_BLEND_M = 0.012      # the eye blocks fade into the fitted face over this distance
+CAVITY_GAP_M = 0.003     # the mouth's lining stays this far behind the skin (or as far as the template's)
+LID_SHARE = 0.15         # ... which hold every vertex a blink moves by this share of the lid's travel
+EYE_HAIR_M = 0.006       # an eye behind a fringe stays this far behind it
+EYE_SCALE = (0.88, 1.12) # an eye may be this much smaller or larger than the template's
+HAIR_INSET_M = 0.004     # the face stays this far under hair that hangs over it
 HOLE_INSET_M = 0.006     # the statue keeps a band this wide inside the oval, over the (slightly sunk) template
 
 
@@ -87,6 +93,7 @@ class Fit:
     bone_tail: np.ndarray | None = None
     face: np.ndarray | None = None                  # body vertices of the visible face region
     mouth: np.ndarray | None = None                 # body vertices inside the mouth
+    lid: np.ndarray | None = None                   # weight of each body vertex as eyelid skin
     keep: np.ndarray | None = None                  # body vertices kept in the avatar (head and neck)
     landmarks: np.ndarray | None = None             # fitted template landmarks
     stats: dict = field(default_factory=dict)
@@ -128,7 +135,21 @@ def regions(tpl: Template) -> dict:
     names = list(tpl.data["bones/names"])
     neck_y = tpl.data["bones/head"][names.index("Neck"), 1]
     keep = V[:, 1] > neck_y - 0.035
-    return {"face": face, "inside": inside, "eyes": eyes, "eye_ring": eye_ring, "mouth": mouth, "keep": keep,
+    # everything behind the lids' front: the lining of the sockets
+    socket = np.zeros(len(V), bool)
+    E = tpl.data["eyes/verts"].astype(float)
+    for m in (E[:, 0] < 0, E[:, 0] >= 0):
+        c = E[m].mean(0)
+        r = np.linalg.norm(E[m] - c, axis=1).max()
+        socket |= (np.hypot(V[:, 0] - c[0], V[:, 1] - c[1]) < 1.4 * r) & (V[:, 2] < E[m][:, 2].max()) \
+            & (V[:, 2] > c[2] - 2 * r) & ~seen
+    # the mouth's whole lining, cheeks included (`mouth` is only the part behind the lips), below the nostrils
+    cavity = (inside & ~seen & ~socket & (V[:, 1] < L[NOSE_BASE, 1] + 0.004) & (V[:, 1] > L[CHIN, 1] + 0.01)
+              & (np.abs(V[:, 0]) < 0.05) & (V[:, 2] > lip_z - 0.1))
+    lips = np.zeros(len(V), bool)
+    lips |= inside & seen & (np.abs(V[:, 0]) < 0.8 * mx[1]) & (np.abs(V[:, 1] - my) < 0.012)
+    return {"socket": socket, "lips": lips, "cavity": cavity | mouth, "face": face, "inside": inside, "eyes": eyes,
+            "eye_ring": eye_ring, "mouth": mouth, "keep": keep,
             "oval_d": oval_d, "neck_y": neck_y, "chin_y": L[CHIN, 1]}
 
 
@@ -139,13 +160,114 @@ def _idw(src: np.ndarray, vals: np.ndarray, query: np.ndarray, k: int = 8) -> np
     return np.einsum("ij,ijk->ik", w, vals[i])
 
 
-def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0, 4.0, 2.0, 1.0, 0.6)) -> Fit:
+def eye_blocks(V: np.ndarray, V0: np.ndarray, X: np.ndarray, reg: dict, centres: np.ndarray, trust: np.ndarray,
+               R: np.ndarray) -> list[dict]:
+    """How each eye (lids, eyeball, lashes) moves as one piece: p -> c + k (p - c) + move, measured on the ring
+    of skin round it. Lids that followed the statue's surface vertex by vertex no longer matched the eyeball
+    or their own blink: the closed lid creased and the iris showed through it.
+
+    V: template vertices, V0: the same after the similarity, X: fitted; centres: (2, 3) eyeballs in V0's
+    frame, the subject's right (x < 0) first; trust: vertices fitted to the face itself. An eye under a fringe
+    has nothing to measure and takes the other eye's change, mirrored."""
+    out: list = []
+    right = R @ np.array([1.0, 0.0, 0.0])
+    for c, side in zip(centres, (V[:, 0] < 0, V[:, 0] >= 0), strict=True):
+        ring = reg["eye_ring"] & reg["face"] & side
+        ok = ring & trust
+        if ok.sum() < max(8, 0.5 * ring.sum()):
+            out.append(None)
+            continue
+        ma, mb = V0[ok].mean(0), X[ok].mean(0)
+        a, b = (V0[ok] - ma) @ right, (X[ok] - mb) @ right      # widths: a statue's half-closed eyes say
+        k = float(np.clip((a @ b) / max(float(a @ a), 1e-12), *EYE_SCALE))      # little about their height
+        out.append({"k": k, "move": mb - c - k * (ma - c)})
+    if out[0] is None and out[1] is None:
+        return [{"k": 1.0, "move": np.zeros(3)}] * 2
+    mirror = R @ np.diag([-1.0, 1.0, 1.0]) @ R.T
+    for i in (0, 1):
+        if out[i] is None:
+            out[i] = {"k": out[1 - i]["k"], "move": mirror @ out[1 - i]["move"]}
+    return out
+
+
+def skin_depth(P: np.ndarray, X: np.ndarray, skin_tris: np.ndarray, fwd: np.ndarray) -> np.ndarray:
+    """How far each point lies behind the skin's front along `fwd` (negative: in front; NaN: no skin there)."""
+    skin = trimesh.Trimesh(X, skin_tris, process=False)
+    start = P - 0.15 * fwd
+    loc, ray, _ = skin.ray.intersects_location(start, np.tile(fwd, (len(P), 1)), multiple_hits=True)
+    h = np.full(len(P), -np.inf)
+    np.maximum.at(h, ray, (loc - start[ray]) @ fwd)
+    return np.where(np.isfinite(h), h - 0.15, np.nan)
+
+
+def seat_cavity(V: np.ndarray, X: np.ndarray, T: np.ndarray, reg: dict, R: np.ndarray, s: float) -> float:
+    """Keep the mouth's lining behind the face (X in place). Only the visible skin is fitted to the statue:
+    where that sank the lips or cheeks, the lining stayed and came out through them, patches round the mouth
+    that tore open with every word. Returns the largest push (m)."""
+    skin = T[(reg["face"] | reg["lips"])[T].any(1) & ~reg["cavity"][T].any(1)]
+    idx = np.nonzero(reg["cavity"])[0]
+    fwd = R @ np.array([0.0, 0.0, 1.0])
+    want = np.minimum(np.nan_to_num(skin_depth(V[idx], V, skin, np.array([0.0, 0.0, 1.0])), nan=0.0) * s * 0.8,
+                      CAVITY_GAP_M)
+    have = skin_depth(X[idx], X, skin, fwd)
+    need = np.zeros(len(V))
+    need[idx] = np.nan_to_num(want - have, nan=0.0).clip(0, 0.03)
+    # spread over the lining, so it moves as a sheet: neighbours follow, a little less with each edge
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    e = e[reg["cavity"][e].all(1)]
+    for _ in range(12):
+        nxt = need.copy()
+        np.maximum.at(nxt, e[:, 0], 0.85 * need[e[:, 1]])
+        np.maximum.at(nxt, e[:, 1], 0.85 * need[e[:, 0]])
+        need = nxt
+    X[idx] -= need[idx, None] * fwd
+    return float(need.max())
+
+
+def under_hair(blocks, centres, f, E0, eye_side, statue, hair_at, R) -> None:
+    """Move an eye that hair covers (its block in `blocks`, in place) back until it lies behind the hair."""
+    fwd = R @ np.array([0.0, 0.0, 1.0])
+    for bl, c, side in zip(blocks, centres, eye_side, strict=True):
+        P = c + bl["k"] * (f.sim(E0[side]) - c) + bl["move"]
+        P = P[(P - P.mean(0)) @ fwd > 0]                     # the front half
+        # the surface in front of (or, where the eye pokes out, just behind) each point
+        start = P - 0.03 * fwd
+        loc, ray, _ = statue.ray.intersects_location(start, np.tile(fwd, (len(P), 1)), multiple_hits=True)
+        if not len(loc):
+            continue
+        h = (loc - start[ray]) @ fwd - 0.03
+        front = np.full(len(P), -np.inf)
+        np.maximum.at(front, ray, np.where(h < 0.05, h, -np.inf))
+        ok = np.isfinite(front)
+        ok[ok] = hair_at(P[ok] + front[ok, None] * fwd)
+        if ok.sum() < 0.3 * len(P):
+            continue
+        back = EYE_HAIR_M - float(np.percentile(front[ok], 5))
+        if back > 0:
+            bl["move"] = bl["move"] - min(back, 0.03) * fwd
+
+
+def mouth_shift(V0: np.ndarray, X: np.ndarray, reg: dict, R: np.ndarray) -> np.ndarray:
+    """One translation for the teeth and tongue: the lips' own, but as far back as the lips' most sunken
+    part, so the teeth stay behind them."""
+    d = (X - V0)[reg["lips"]]
+    fwd = R @ np.array([0.0, 0.0, 1.0])
+    depth = d @ fwd
+    return d.mean(0) + (np.percentile(depth, 10) - depth.mean()) * fwd
+
+
+def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0, 4.0, 2.0, 1.0, 0.6),
+        hair_at=None) -> Fit:
+    """`hair_at(points) -> bool`: statue points the photo shows as hair. The face is not fitted to them (a
+    fringe is not a forehead), it only stays HAIR_INSET_M inside them, and landmarks there do not count."""
     V, T = tpl.mesh("body")
     n = len(V)
     Lt = tpl.landmarks()
     reg = regions(tpl)
     ok = np.isfinite(Lt[:, 0]) & np.isfinite(lm[:, 0])
     ok[UNRELIABLE] = False
+    if hair_at is not None:
+        ok[ok] = ~hair_at(lm[ok])
     if ok.sum() < 100:
         raise ValueError(f"only {ok.sum()} face landmarks on both meshes")
 
@@ -186,13 +308,16 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
         target = X[data_idx].copy()
         isf = face[data_idx]
         agree = (nX * nrm).sum(1) > 0.3
-        wf = isf & agree & (dist < 0.025)
+        under = isf & hair_at(c) if hair_at is not None else np.zeros(len(c), bool)
+        wf = isf & agree & (dist < 0.025) & ~under
         sink = INSET_NEAR_M * (1 - sstep(HOLE_INSET_M, HOLE_INSET_M + 0.004, reg["oval_d"][data_idx]))
         w[wf], target[wf] = W_FACE, c[wf] - sink[wf, None] * nrm[wf]
         signed = ((X[data_idx] - c) * nrm).sum(1)
         inset = INSET_NEAR_M + (INSET_M - INSET_NEAR_M) * sstep(0, INSET_RAMP_M, -reg["oval_d"][data_idx])
         out = ~isf & (signed > -inset)
         w[out], target[out] = W_IN, c[out] - inset[out, None] * nrm[out]
+        low = under & (signed > -HAIR_INSET_M) & (dist < 0.025)
+        w[low], target[low] = W_IN, c[low] - HAIR_INSET_M * nrm[low]
         Wd = np.zeros(n)
         Wd[data_idx] = w
         Td = np.zeros((n, 3))
@@ -203,41 +328,67 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
         solve = factorized(A)
         rhs = alpha * (K @ V1) + W_LM * (B.T @ lm_rhs) + Wd[:, None] * Td
         X = np.column_stack([solve(rhs[:, k]) for k in range(3)])
+    # the eyes: lids, eyeballs and lashes move as one piece each, blending into the fitted skin round them
+    E0 = tpl.data["eyes/verts"].astype(float)
+    eye_side = (E0[:, 0] < 0, E0[:, 0] >= 0)
+    eye_c = np.array([E0[m].mean(0) for m in eye_side])
+    trust = np.zeros(n, bool)
+    trust[data_idx[wf]] = True
+    centres = f.sim(eye_c)
+    blocks = eye_blocks(V, V0, X, reg, centres, trust, R)
+    # what a blink moves noticeably belongs to the eye, up to the crease of the lid
+    names_k = list(tpl.data["body/key_names"])
+    blink = sum(np.linalg.norm(tpl.data["body/keys"][names_k.index(k)], axis=1)
+                for k in ("eyeBlinkLeft", "eyeBlinkRight") if k in names_k)
+    core = reg["eyes"] | reg["socket"] | (reg["keep"] & (blink > LID_SHARE * np.max(blink)))
+    if hair_at is not None:
+        under_hair(blocks, centres, f, E0, eye_side, statue, hair_at, R)
+    d_eye, _ = cKDTree(V[core]).query(V)
+    eye_w = 1 - sstep(0.0, EYE_BLEND_M, d_eye)
+    eye_w[~reg["keep"]] = 0
+    key_k = np.ones(n)
+    for i, side in enumerate((V[:, 0] < 0, V[:, 0] >= 0)):
+        c0, bl = centres[i], blocks[i]
+        rigid = c0 + bl["k"] * (V0[side] - c0) + bl["move"]
+        X[side] += eye_w[side, None] * (rigid - X[side])
+        key_k[side] += (bl["k"] - 1) * eye_w[side]
+    f.stats["mouth_pushed_mm"] = round(seat_cavity(V, X, T, reg, R, s) * 1000, 1)
     c, dist, _ = trimesh.proximity.closest_point(statue, X[face])
     f.stats["face_surface_mm"] = {"median": round(float(np.median(dist)) * 1000, 2),
                                   "p95": round(float(np.percentile(dist, 95)) * 1000, 2)}
     f.landmarks = tpl.landmarks(X)
     f.stats["landmark_mm"] = round(float(np.nanmedian(np.linalg.norm(f.landmarks[ok] - lm[ok], axis=1))) * 1000, 2)
     f.verts["body"] = X
-    # mouth interior: candidates from the template that ended up well behind the (closed-mouth) statue surface
-    cand = np.where(reg["mouth"])[0]
+    # painted dark: the lining, from a little way inside the lips
+    skin = T[(face | reg["lips"])[T].any(1) & ~reg["cavity"][T].any(1)]
+    cand = np.nonzero(reg["cavity"])[0]
     f.mouth = np.zeros(n, bool)
-    if len(cand):
-        c, _, tri_id = trimesh.proximity.closest_point(statue, X[cand])
-        depth = ((X[cand] - c) * statue.face_normals[tri_id]).sum(1)
-        f.mouth[cand[depth < -0.004]] = True
+    f.mouth[cand] = np.nan_to_num(skin_depth(V[cand], V, skin, np.array([0.0, 0.0, 1.0])), nan=1.0) > 0.0015
     f.face, f.keep = reg["face"], reg["keep"]
+    # skin the blink pulls over the eye: painted as skin, not with the open eye's crease and lashes
+    # (up to the brow, whose colour a closing lid otherwise drags down in a stripe)
+    f.lid = np.maximum(reg["eyes"] | reg["socket"], sstep(0.04, 0.15, blink / np.max(blink)) * reg["keep"])
 
     # 4. everything else follows the body's displacement; eyes move rigidly
     disp = X - V0
     for role in ("eyes", "lashes", "teeth", "tongue"):
         P = tpl.data[f"{role}/verts"].astype(float)
-        if role == "eyes":
-            # each eyeball follows its own lids (the opening and the ring round it): the displacement
-            # near the eye's centre also takes in brows and a fringe of hair, which pulled eyes out of the face
-            out = f.sim(P)
-            rim = reg["eyes"] | reg["eye_ring"]
-            for side, vside in ((P[:, 0] < 0, V[:, 0] < 0), (P[:, 0] >= 0, V[:, 0] >= 0)):
-                if (rim & vside).sum() >= 8:
-                    out[side] += disp[rim & vside].mean(0)
-                else:
-                    out[side] += _idw(V, disp, P[side].mean(0, keepdims=True))
-            f.verts[role] = out
+        P0 = f.sim(P)
+        if role in ("eyes", "lashes"):
+            for i, side in enumerate((P[:, 0] < 0, P[:, 0] >= 0)):
+                c0, bl = centres[i], blocks[i]
+                P0[side] = c0 + bl["k"] * (P0[side] - c0) + bl["move"]
+            f.verts[role] = P0
         else:
-            f.verts[role] = f.sim(P) + _idw(V, disp, P)
+            # teeth and tongue in one piece as well: warped with the lips they poked through them
+            f.verts[role] = P0 + mouth_shift(V0, X, reg, R)
     for role in ("body", "eyes", "lashes", "teeth", "tongue"):
         f.keys[role] = s * tpl.data[f"{role}/keys"].astype(float) @ R.T
-    f.stats["lid_pushed_mm"] = seat_lids(f, T, list(tpl.data["body/key_names"]), R)
+    f.keys["body"] *= key_k[None, :, None]
+    for role in ("eyes", "lashes"):
+        x = tpl.data[f"{role}/verts"][:, 0]
+        f.keys[role] *= np.where(x < 0, blocks[0]["k"], blocks[1]["k"])[None, :, None]
+    f.stats["eye_scale"] = [round(bl["k"], 3) for bl in blocks]
     heads, tails = tpl.data["bones/head"].astype(float), tpl.data["bones/tail"].astype(float)
     # positions follow the fit, directions stay the template's (upright): players such as TalkingHead set
     # absolute bone rotations, so a skeleton tilted with the photo's head pose would tilt the whole avatar
@@ -256,65 +407,3 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
         f.bone_head[i] = f.sim(heads[i:i + 1])[0] + shift
         f.bone_tail[i] = f.bone_head[i] + s * (tails[i] - heads[i])
     return f
-
-
-EYE_LID_GAP_M = 0.0012       # a closed lid stays this far in front of the eyeball
-LID_DEPTH_M = 0.004          # lid vertices at most this far behind the cornea are brought forward
-EYE_BACK_MAX_M = 0.02        # how far an eye may move back to sit behind its closed lid
-LID_FORWARD_MAX_M = 0.0025   # how far a closing lid may be brought forward over what is left
-
-
-def _sphere(P: np.ndarray) -> tuple[np.ndarray, float]:
-    """Least-squares sphere through points: centre, radius."""
-    A = np.c_[2 * P, np.ones(len(P))]
-    sol = np.linalg.lstsq(A, (P ** 2).sum(1), rcond=None)[0]
-    c = sol[:3]
-    return c, float(np.sqrt(sol[3] + c @ c))
-
-
-def seat_lids(f: Fit, T: np.ndarray, key_names: list, R: np.ndarray) -> list:
-    """Bring the closed lids in front of the eyeballs. The eyes move rigidly with the face fit while the lids
-    follow the statue's surface: where that is flatter than the template, a blink closed the lid behind the
-    cornea and the iris showed through. Each lid vertex the blink moves is pushed forward in that blink's
-    shape until it clears the eyeball sphere; the open eye is unchanged. Returns the largest push per eye
-    (mm). Lids far behind the eye move the eye back instead."""
-    fwd = R @ np.array([0.0, 0.0, 1.0])
-    X, E = f.verts["body"], f.verts["eyes"]
-    across = (E - E.mean(0)) @ (R @ np.array([1.0, 0.0, 0.0]))
-    out = []
-    for name, side in (("eyeBlinkRight", across < 0), ("eyeBlinkLeft", across >= 0)):
-        if name not in key_names:
-            continue
-        k = key_names.index(name)
-        D = f.keys["body"][k]
-        moved = np.linalg.norm(D, axis=1) > 5e-4
-        q = X + D
-        outer = vertex_normals(q, T) @ fwd > 0.3            # the lid's skin, not the lining of the socket
-
-        def depth(c, r, q=q):
-            rel = q - c
-            h = rel @ fwd
-            rho2 = (rel ** 2).sum(1) - h ** 2
-            return h - np.sqrt(np.clip(r * r - rho2, 0, None)), rho2
-
-        c, r = _sphere(E[side])
-        d, rho2 = depth(c, r)
-        mag = np.linalg.norm(D, axis=1)
-        lid = (mag > 0.4 * mag.max()) & outer & (rho2 < (0.6 * r) ** 2)     # the closing lid itself
-        back = 0.0
-        if lid.sum() >= 3 and np.percentile(d[lid], 25) < EYE_LID_GAP_M:
-            # the eye sits in front of its closed lid (the sclera shows round the open eye, too): back it goes
-            back = EYE_LID_GAP_M - float(np.percentile(d[lid], 25))
-        back = min(back, EYE_BACK_MAX_M)
-        if back > 0:
-            E[side] -= back * fwd
-            c, r = _sphere(E[side])
-            d, rho2 = depth(c, r)
-        inside = moved & outer & (rho2 < (0.8 * r) ** 2) & (d > -LID_DEPTH_M) & (mag > 0.6 * mag.max())
-        need = np.clip(EYE_LID_GAP_M - d[inside], 0, None) * mag.max() / mag[inside]
-        # the rest: the lid forward in proportion to how far each vertex moves in the blink (a smooth lid)
-        scale = min(float(np.percentile(need, 97)), LID_FORWARD_MAX_M) if inside.any() else 0.0
-        push = scale * mag / mag.max()
-        D += push[:, None] * fwd
-        out.append({"eye_back": round(back * 1000, 2), "lid_forward": round(float(push.max()) * 1000, 2)})
-    return out

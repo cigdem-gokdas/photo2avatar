@@ -20,6 +20,17 @@ try {
   head.stop();
   const meshes = [];
   head.armature.traverse(o => { if (o.morphTargetDictionary) meshes.push(o); });
+  // ?look=clay: no textures, only shape and shading; ?look=parts: one colour per mesh
+  const mode = new URLSearchParams(location.search).get("look");
+  if (mode) {
+    const colours = [0xd8a080, 0x4060ff, 0x20c040, 0xf0f020, 0xff30c0, 0x30e0e0, 0xff8020, 0x8040c0];
+    window.state.parts = {};
+    let n = 0;
+    head.armature.traverse(o => { if (o.isMesh) {
+      const c = mode === "clay" ? 0x907060 : colours[n++ % colours.length];
+      window.state.parts[o.name] = c.toString(16);
+      o.material = new THREE.MeshStandardMaterial({ color: c, roughness: 0.8, side: o.material.side }); } });
+  }
   const cam = new THREE.PerspectiveCamera(20, 1, 0.02, 20);
   // look: "face" | "eyes" | "mouth"; yaw in degrees (positive: camera to the avatar's left)
   window.shot = (morphs, look, yaw, pitch = 0) => {

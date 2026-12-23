@@ -330,3 +330,24 @@ median shoe colour of the photo (its own light and dark pattern kept). Trouser f
 are cut too, and the leg end inside the shoe follows the foot. The texture step's shoe fill is gone; it
 only painted socks. Left: one colour per shoe, one shape for every shoe, ragged trouser hems where they are
 cut over the shoe.
+
+## Face: no more cracks when it talks and blinks
+
+Dark slits opened under the chin and round the mouth while speaking, and lids creased in a blink. Looking at
+the avatars in TalkingHead's own light, close up, with single morphs set (`scripts/face_sheet`), showed what
+the earlier Blender turnarounds hid:
+
+- **A rim of statue skin stood still.** The skin kept from the statue (jaw, throat, temples) had no morphs, so
+  the chin dropped away from it. The skin near the face now carries the face's shape keys, fading with
+  distance, in a small mesh of its own (`outfit_face`), and its normals blend into the face's.
+- **The "box" round the mouth was the mouth's own lining.** Only visible skin is fitted; where that sank the
+  lips and cheeks, the cavity behind stayed (up to 10 mm too far forward) and came out through them. It is now
+  kept 3 mm behind the skin and painted dark.
+- **Lids and eyeball were bent apart.** Each eye (lids, socket, eyeball, lashes) now moves as one piece, so a
+  blink is exactly the template's. The earlier fixes that pushed the eye back and the lid forward are gone.
+- **Lit hair was labelled "accessory".** The segmentation took a silver fringe for a hat and the lit top of
+  grey hair as well. Such pieces are hair again if they touch the hair, lie above the chin and share its hue;
+  the face is not fitted to hair, only kept under it, and an eye behind a fringe takes the other eye's pose.
+- Shape-key normals are exported, statue skin inside the face outline is always removed, and the tongue,
+  teeth and lashes are darker: a viewer has no shadow inside the mouth. Eyes too small to read get a plain
+  brown instead of a red one.

@@ -1,6 +1,6 @@
 // Close-ups of an avatar's face in TalkingHead's light: blinks, visemes and expressions, several angles.
 //   (uses the packages of scripts/talkinghead_check: run npm install there first)
-//   node run.mjs path/to/avatar.glb outdir [--only eyes]
+//   node run.mjs path/to/avatar.glb outdir [--look clay|parts] [--only blink,aa]
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { chromium } = createRequire(resolve(here, "../talkinghead_check/run.mjs"))("playwright");
-const [glb, out] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const val = n => { const i = argv.indexOf(n); return i < 0 ? null : argv.splice(i, 2)[1]; };
+const look = val("--look"), only = val("--only")?.split(",");
+const [glb, out] = argv;
 if (!glb || !out) { console.error("usage: node run.mjs avatar.glb outdir"); process.exit(2); }
 const both = (k, v) => ({ [k + "Left"]: v, [k + "Right"]: v });
 const SHOTS = [
@@ -36,13 +39,14 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.once("listening", r));
 const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
-await page.goto(`http://127.0.0.1:${server.address().port}/sheet.html`);
+await page.goto(`http://127.0.0.1:${server.address().port}/sheet.html${look ? "?look=" + look : ""}`);
 await page.waitForFunction(() => window.state?.ready || window.state?.error, null, { timeout: 120000 });
 const err = await page.evaluate(() => window.state.error);
 if (err) { console.error(err); process.exit(1); }
 await mkdir(out, { recursive: true });
-for (const [name, morphs, look, yaw] of SHOTS) {
-  const url = await page.evaluate(a => window.shot(...a), [morphs, look, yaw]);
+if (look) console.log(await page.evaluate(() => window.state.parts));
+for (const [name, morphs, view, yaw] of SHOTS.filter(s => !only || only.includes(s[0]))) {
+  const url = await page.evaluate(a => window.shot(...a), [morphs, view, yaw]);
   await writeFile(resolve(out, `${name}.png`), Buffer.from(url.split(",")[1], "base64"));
 }
 await browser.close();

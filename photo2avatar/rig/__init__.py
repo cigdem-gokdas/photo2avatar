@@ -23,34 +23,80 @@ from ..post.texture import save_png, welded
 from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
 from .shoes import SHOE_ASSET, build_shoes, shoe_colour
 from .template import Template, ensure_template
-from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture, recolour_eye
+from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture, recolour_eye, tone_texture
 
-COVER_M = 0.006          # statue surface this close to the template face is replaced by it
+COVER_M = 0.015          # statue surface this close to the template face is replaced by it
+EYE_COVER_M = 0.006      # ... and this close to an eyeball
+HAIR_LABEL = 1           # prep's part label
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
 SKIN_MIN_SAT = 0.15      # forearm texels that count as skin for the hands' colour
+DEFAULT_IRIS = np.array([0.36, 0.24, 0.17])
+# the mouth's inside and the lashes: file, gain per channel in linear light, size. A viewer has no shadow
+# inside the mouth, so MPFB's textures lit up there: a bright pink tongue, blown-out teeth, grey lashes
+INNER_TEXTURES = {"teeth": ("teeth/teeth_base/teeth.png", (0.42, 0.38, 0.34), 1024),
+                  "tongue": ("tongue/tongue01/tongue01_diffuse.png", (0.12, 0.065, 0.07), 512),
+                  "lashes": ("eyelashes/eyelashes01/eyelashes01.png", (0.05, 0.04, 0.04), 512)}
 HAND_SKIN = "young_caucasian_female/young_lightskinned_female_diffuse.png"   # MPFB CC0, tinted per photo
 
 
-def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict) -> np.ndarray:
-    """Statue faces to keep: everything except what the template face (and eyes) now cover."""
+def photo_hair(prep_dir: Path, post: dict, statue: trimesh.Trimesh):
+    """A test for points on the statue that the photo shows as hair (a fringe over the forehead or an eye), or
+    None without a part map or projection. Only the surface the camera sees counts: the photo says nothing
+    about what lies behind it."""
+    from PIL import Image
+
+    from ..post.align import Projection
+
+    pr = post.get("projection")
+    if pr is None or not (prep_dir / "parts.png").exists():
+        return None
+    hair = np.asarray(Image.open(prep_dir / "parts.png")) == HAIR_LABEL
+    proj = Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0))
+    H, W = hair.shape
+
+    def hair_at(P):
+        P = np.asarray(P, float)
+        uv = np.round(proj.px(P)).astype(int)
+        out = hair[uv[:, 1].clip(0, H - 1), uv[:, 0].clip(0, W - 1)].copy()
+        i = np.nonzero(out)[0]
+        if len(i):
+            loc, ray, _ = statue.ray.intersects_location(P[i] + [0, 0, 1e-3], np.tile([0.0, 0.0, 1.0], (len(i), 1)))
+            deep = np.zeros(len(i))
+            np.maximum.at(deep, ray, loc[:, 2] - P[i][ray, 2])
+            out[i] = deep < 0.01
+        return out
+
+    return hair_at
+
+
+def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict,
+                hair: np.ndarray | None = None) -> np.ndarray:
+    """Statue faces to keep: everything except what the template face (and eyes) now cover. `hair`: statue
+    vertices the photo shows as hair; they stay."""
     X, T = f.verts["body"], tpl.data["body/tris"]
-    cover = reg["inside"] & reg["keep"] & (reg["oval_d"] > HOLE_INSET_M)
-    ft = T[cover[T].all(1)]
-    face_mesh = trimesh.Trimesh(X, ft, process=False)
+    keep_t = T[reg["keep"][T].all(1)]
+    cover = reg["inside"] & (reg["oval_d"] > HOLE_INSET_M)
+    face_mesh = trimesh.Trimesh(X, keep_t, process=False)
     eyes = trimesh.Trimesh(f.verts["eyes"], tpl.data["eyes/tris"], process=False)
     V = statue.vertices
     # dense samples of the template face (vertices, edge midpoints, centroids) are enough at COVER_M
-    edges = face_mesh.edges_unique
-    pts = np.vstack([X[np.unique(ft)], X[edges].mean(1), face_mesh.triangles_center])
-    nrm = np.vstack([face_mesh.vertex_normals[np.unique(ft)],
+    # (of the whole head: a point belongs to the face when the nearest part of the head is the face, at any
+    # small distance; a tight distance left strips of statue skin where the fit smooths over a crease, beside
+    # the nose and on the chin, and they stood still while the face moved)
+    edges, used = face_mesh.edges_unique, np.unique(keep_t)
+    pts = np.vstack([X[used], X[edges].mean(1), face_mesh.triangles_center])
+    nrm = np.vstack([face_mesh.vertex_normals[used],
                      face_mesh.vertex_normals[edges].mean(1), face_mesh.face_normals])
+    over = np.r_[cover[used], cover[edges].all(1), cover[keep_t].all(1)]
     d1, i1 = cKDTree(pts).query(V)
-    agree = (statue.vertex_normals * nrm[i1]).sum(1) > 0.2
+    agree = over[i1] & ((statue.vertex_normals * nrm[i1]).sum(1) > -0.2)
     E = eyes.vertices
     d2, _ = cKDTree(np.vstack([E, eyes.triangles_center])).query(V)
-    gone = (agree & (d1 < COVER_M)) | (d2 < COVER_M)
+    gone = (agree & (d1 < COVER_M)) | (d2 < EYE_COVER_M)
+    if hair is not None:
+        gone &= ~hair
     keep = ~gone[statue.faces].any(1)
     # drop small islands left inside the face
     # (statue vertices are split along UV seams: label components on the position-welded mesh)
@@ -90,7 +136,7 @@ def dive_shell(statue: trimesh.Trimesh, keep: np.ndarray, body: trimesh.Trimesh)
     n = body.face_normals[tri]
     depth = SHELL_DIVE_M * (1 - sstep(0.0, SHELL_DIVE_FADE_M, to_edge[near]))
     # only where the template lies over the statue (not across the head, nor facing away from it)
-    over = (dist < 0.01) & ((np.asarray(statue.vertex_normals)[near] * n).sum(1) > 0.2)
+    over = (dist < COVER_M) & ((np.asarray(statue.vertex_normals)[near] * n).sum(1) > 0.2)
     push = np.where(over, np.clip(((V[near] - c) * n).sum(1) + depth, 0, None), 0.0)
     Vn = V.copy()
     Vn[near] -= push[:, None] * n
@@ -208,12 +254,14 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     tpl = ensure_template()
     statue = trimesh.load(statue_dir / "statue.glb", force="mesh", process=False)
     lm = load_landmarks(statue_dir / "post.json")
-    f = fit(tpl, statue, lm)
+    post = json.loads((statue_dir / "post.json").read_text())
+    hair_at = photo_hair(prep_dir, post, statue)
+    hair = hair_at(statue.vertices) if hair_at else np.zeros(len(statue.vertices), bool)
+    f = fit(tpl, statue, lm, hair_at=hair_at)
     reg = regions(tpl)
     names = list(tpl.data["bones/names"])
 
     # full-body photos: limbs on the photo's joints (assemble.py turns them to the A-pose)
-    post = json.loads((statue_dir / "post.json").read_text())
     face = json.loads((prep_dir / "face.json").read_text())
     full = post.get("framing") == "full" and bool(face.get("pose"))
     apose, joints = {}, {}
@@ -231,7 +279,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         apose = {n: (tt[names.index(n)] - th[names.index(n)]).tolist() for n in limbs}
         full = bool(limbs)
 
-    keep_faces = shell_faces(statue, f, tpl, reg)
+    keep_faces = shell_faces(statue, f, tpl, reg, hair)
     body = trimesh.Trimesh(f.verts["body"], tpl.data["body/tris"][reg["keep"][tpl.data["body/tris"]].all(1)],
                            process=False)
     shell = dive_shell(statue, keep_faces, body).submesh([np.where(keep_faces)[0]], append=True)
@@ -243,6 +291,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     f.bone_head, f.bone_tail, f.landmarks = f.bone_head + lift, f.bone_tail + lift, f.landmarks + lift
     shell.apply_translation(lift)
     shell.export(work / "shell.glb")
+    np.save(work / "hair.npy", (np.asarray(statue.vertices)[hair] + lift).astype(np.float32))
 
     X, T = f.verts["body"], tpl.data["body/tris"]
     lifted = statue.copy()
@@ -260,7 +309,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     bad = ~np.isfinite(lm).all(1)
     geo_px[bad] = photo_px[bad]
     photo_map = FaceWarp(proj.after(1.0, lift), geo_px, photo_px)
-    save_png(head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=reg["eyes"], eye_ring=reg["eye_ring"],
+    save_png(head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=f.lid,
+                          eye_ring=reg["eye_ring"] & (f.lid < 0.05),
                           side=tpl.data["body/verts"][:, 0].astype(float), size=tex,
                           photo=PhotoSource.load(prep_dir), photo_map=photo_map, alpha=rgba[..., 3]),
              work / "head.png")
@@ -277,9 +327,18 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         iris = iris_rgb(rgba, lm_photo)
     eye = pick_eye_texture(iris, cands)
     eye_path = eye_dir / f"{eye}_eye.png"
-    if iris is not None:                     # the nearest texture's pattern in the photo's iris colour
+    # the nearest texture's pattern in the photo's iris colour, or a plain dark brown where the photo's irises
+    # are too small to read (MPFB's own brown looks red under a viewer's lights)
+    if iris is not None:
         recolour_eye(eye_path, iris, work / "eye.png")
-        eye_path = work / "eye.png"
+    else:
+        recolour_eye(eye_path, DEFAULT_IRIS, work / "eye.png", hue=1.0)
+    eye_path = work / "eye.png"
+    toned = {}
+    for role, (rel, gain, size) in INNER_TEXTURES.items():
+        if (tpl.mpfb_data / rel).exists():
+            tone_texture(tpl.mpfb_data / rel, work / f"{role}.png", gain, size)
+            toned[role] = str(work / f"{role}.png")
 
     npz = {f"{r}/verts": v for r, v in f.verts.items()} | {f"{r}/keys": k for r, k in f.keys.items()}
     npz |= {"bones/names": tpl.data["bones/names"], "bones/head": f.bone_head, "bones/tail": f.bone_tail}
@@ -300,8 +359,9 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
                             tpl.data["bones/head"].astype(float), shoe_rgb, work)
     params = {
         "full": full, "apose": apose, "hands": hands, "shoes": shoes,
+        "hair": str(work / "hair.npy"),
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
-        "eye_texture": str(eye_path), "shell": str(work / "shell.glb"),
+        "eye_texture": str(eye_path), "inner": toned, "shell": str(work / "shell.glb"),
         "axes": str(tpl.dir / "rig" / "axes.json"), "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
         "weights": {"neck": f.bone_head[names.index("Neck")].tolist(),
                     "chin_y": float(f.landmarks[CHIN, 1]),

@@ -20,10 +20,11 @@ from PIL import Image, ImageDraw, ImageOps
 
 from . import geometry
 from .face import FACE_OVAL, PARTS, detect_face, detect_face_zoomed, part_labels
-from .mask import isolate_person
+from .mask import isolate_person, relabel_hair
 from .matting import matte
 
 OUT_SIZE = 1024
+CHIN = 152
 FILL = 0.9                       # the person's longer side covers this share of the square
 MAX_INPUT_SIDE = 2048
 SOURCE_SIDE = 4096               # the face texture reads colour from the photo at up to this size
@@ -88,7 +89,8 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     if abs(yaw) > MAX_YAW or abs(pitch) > MAX_PITCH:
         warnings.append(f"head is turned (yaw {yaw:.0f}°, pitch {pitch:.0f}°); a frontal photo works best")
 
-    labels = part_labels(img)
+    labels = relabel_hair(part_labels(img), np.asarray(img.convert("RGB"), np.float32) / 255,
+                          float(face.landmarks[CHIN, 1]))
     m = isolate_person(matte(img) if alpha is None else alpha, labels, face.box, margin_px=max(img.size) / 128)
     if not m.person_found:
         warnings.append("person segmentation failed; kept the whole matte")

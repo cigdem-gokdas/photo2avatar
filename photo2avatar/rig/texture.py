@@ -192,7 +192,19 @@ IRIS_PHOTO_HUE = 0.5                           # share of the iris hue taken fro
 IRIS_DARKEN = 0.75                             # the eye shader's gloss and light lift the iris over the photo's
 
 
-def recolour_eye(src, iris: np.ndarray, dst) -> np.ndarray:
+def tone_texture(src, dst, gain, size: int) -> None:
+    """Copy of a texture with its colours scaled in linear light (alpha kept)."""
+    img = Image.open(src).convert("RGBA")
+    if max(img.size) > size:
+        img = img.resize((size, size), Image.LANCZOS)
+    a = np.asarray(img, np.float64) / 255
+    lin = np.where(a[..., :3] <= 0.04045, a[..., :3] / 12.92, ((a[..., :3] + 0.055) / 1.055) ** 2.4)
+    lin = (lin * np.asarray(gain)).clip(0, 1)
+    a[..., :3] = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+    Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8)).save(dst)
+
+
+def recolour_eye(src, iris: np.ndarray, dst, hue: float = IRIS_PHOTO_HUE) -> np.ndarray:
     """An MPFB eye texture with its iris in the photo's colour: the texture keeps the iris's pattern (its
     light and dark fibres, relative to the iris's median brightness), the photo gives the colour. Returns
     the iris colour used."""
@@ -206,11 +218,12 @@ def recolour_eye(src, iris: np.ndarray, dst) -> np.ndarray:
     Y = np.array([0.2126, 0.7152, 0.0722], np.float32)
     lum = img @ Y
     rel = lum / max(float(np.median(lum[m > 0.9])), 1e-3)
-    # hue half the photo's, half the texture's own iris (the photo's is tinted by skin, lids and blur);
+    # `hue`: share taken from `iris`, the rest from the texture's own (by default half
+    # of each: the photo's is tinted by skin, lids and blur);
     # brightness the photo's
     c = np.asarray(iris, np.float32) + 1e-3
     own = np.median(img[m > 0.9], 0) + 1e-3
-    chroma = IRIS_PHOTO_HUE * c / c.sum() + (1 - IRIS_PHOTO_HUE) * own / own.sum()
+    chroma = hue * c / c.sum() + (1 - hue) * own / own.sum()
     target = np.clip(chroma * IRIS_DARKEN * float(c @ Y) / float(chroma @ Y), 0.02, 1)
     new = np.clip(rel[..., None] * target, 0, 1)
     out = img * (1 - m[..., None]) + new * m[..., None]
@@ -218,5 +231,5 @@ def recolour_eye(src, iris: np.ndarray, dst) -> np.ndarray:
     return target
 
 
-__all__ = ["recolour_eye", "rasterize", "head_texture", "iris_rgb", "pick_eye_texture", "eye_texture_iris",
-           "smoothstep"]
+__all__ = ["recolour_eye", "tone_texture", "rasterize", "head_texture", "iris_rgb", "pick_eye_texture",
+           "eye_texture_iris", "smoothstep"]
