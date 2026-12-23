@@ -106,8 +106,25 @@ try {
     result.turnHalfway = +f.angleTo(r0).toFixed(2);       // radians, about pi when facing backwards
     m.stopAllAction(); m.uncacheRoot(root);
   }
-  root.traverse(o => { if (o.isBone && o.userData.rest) o.quaternion.copy(o.userData.rest); });
-  root.updateMatrixWorld(true);
+  const toRest = () => {
+    root.traverse(o => { if (o.isBone && o.userData.rest) o.quaternion.copy(o.userData.rest); });
+    root.updateMatrixWorld(true);
+  };
+  const headFwd = () => new THREE.Vector3(0, 0, 1).applyQuaternion(bones.get("Head").getWorldQuaternion(new THREE.Quaternion()));
+  toRest();
+  const head0 = bones.get("Head") ? headFwd() : null;
+  m = clipAt("nod", 7 / 24);                              // the first nod's lowest point
+  if (m && head0) {
+    result.nodAngle = +headFwd().angleTo(head0).toFixed(2);
+    m.stopAllAction(); m.uncacheRoot(root);
+  }
+  toRest();
+  m = clipAt("ok", 1.5);                                  // held: thumb and index tips together
+  if (m && bones.get("RightHandThumb4") && bones.get("RightHandIndex4")) {
+    result.okTipGap = +wp("RightHandThumb4").distanceTo(wp("RightHandIndex4")).toFixed(3);
+    m.stopAllAction(); m.uncacheRoot(root);
+  }
+  toRest();
   result.restAfterClips = maxMove(beforeClips, skinnedPositions()).max;
 
   // arm: rotate LeftArm 60 degrees about its local X axis

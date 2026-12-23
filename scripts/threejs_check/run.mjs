@@ -37,6 +37,8 @@ r.warnings = logs;
 const ok = !r.errors.length && !logs.length && !r.missingBones.length && !r.missingMorphs.length && r.rendered
   && (!full || r.armMove?.max > 0.1) && r.morphMove?.max > 0.002
   && (r.waveHandAboveHead === undefined || r.waveHandAboveHead > 0)
-  && (r.turnHalfway === undefined || r.turnHalfway > 2.5);
+  && (r.turnHalfway === undefined || r.turnHalfway > 2.5)
+  && (r.nodAngle === undefined || r.nodAngle > 0.2)
+  && (r.okTipGap === undefined || r.okTipGap < 0.025);
 console.log(JSON.stringify({ ok, ...r, screenshot: shot }, null, 1));
 process.exit(ok ? 0 : 1);
