@@ -296,3 +296,17 @@ camera, and the frontmost is itself unblocked; hair hanging behind a shoulder or
 hidden. Masked hand pixels no longer bias the part labels. The template hands were tinted against the
 median of the whole MPFB skin texture, which is mostly its flat background; now against the hands' own
 texels, which brings them from pale to the forearm's colour.
+
+## Seams, skin brightness, shoes
+
+- Dark crack lines along the hairline and jaw: the statue's cut edge was pushed under the face by a
+  distance measured from the statue, and its vertices, about one 6 mm edge from the hole, barely moved.
+  The cut edge is now taken a fixed depth behind the fitted face itself (`dive_shell`); under 2 % of edge
+  vertices are left in front of it, against 37-63 % before.
+- Skin in TalkingHead came out white on light faces and orange and too bright on dark ones: photo colours
+  are already lit, and the viewer's lights and ACES tone mapping lit them again. `to_albedo` now scales
+  brightness by 0.5 in linear light before the colour gain; Kerem's cheek went from V 0.89 to 0.77 on
+  screen (photo 0.59) and lost the orange cast. The face's photo colours are matched to the statue's
+  texture on average, which removes the lighter mask round the nose and mouth.
+- Full bodies: the hidden part of each foot below the top of the visible shoe is shoe, from the shoe's
+  own colours (busts skip this: their label 5 is a mug or a bag).

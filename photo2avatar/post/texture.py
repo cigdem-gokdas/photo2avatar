@@ -21,6 +21,7 @@ SOURCE_ERODE_PX = 5          # ... and sit this far inside the cut-out
 EPS = 1e-3                   # ray start offset along the normal (m)
 HAIR = 1                     # prep part label
 CHROMA = 1.6                 # photo -> albedo colour gain, see to_albedo
+EXPOSURE = 0.5               # photo -> albedo brightness, in linear light (see to_albedo)
 
 
 def to_albedo(rgb: np.ndarray, chroma: float | None = None) -> np.ndarray:
@@ -31,6 +32,7 @@ def to_albedo(rgb: np.ndarray, chroma: float | None = None) -> np.ndarray:
     k = CHROMA if chroma is None else chroma
     a = np.asarray(rgb, np.float64).clip(0, 1)
     lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+    lin = lin * EXPOSURE
     L = (lin @ [0.2126, 0.7152, 0.0722])[..., None]
     lin = (L + (lin - L) * k).clip(0, 1)
     out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
@@ -159,6 +161,40 @@ WRAP_LOOK_PX = 8             # how far past a skin run to look for background or
 WRAP_MIN_SHARE = 0.5         # ... or the share of the body's width a skin run must cover to wrap round
 GARMENT_LABEL0 = 40          # garments found inside the clothes label: 40, 41, ...
 GARMENT_MIN_GAP = 0.09       # chromaticity gap between garments (top vs leggings ~0.19, lit vs shaded ~0.06)
+
+
+SHOES = 5
+SHOE_ZONE = 0.12            # shoes: within this share of the body's height above its lowest point
+SHOE_MIN_PX = 100
+
+
+def fill_shoes(mesh, vc, vcol, known, photo_lab, parts, rgba) -> int:
+    """The hidden parts of the feet are shoe, up to the top of the shoe the photo shows: they took the colour
+    of the trousers or skin above, since a foot barely faces the camera. Filled from the shoe's own seen
+    vertices, or with too few of those, the photo's shoe colour. Changes vcol in place; returns how many
+    vertices it set."""
+    ok = rgba[..., 3] > 0.9
+    rows = np.nonzero(ok.any(1))[0]
+    if not len(rows):
+        return 0
+    y0, y1 = rows.min(), rows.max()
+    shoe_px = ok & (parts == SHOES)
+    shoe_px[: int(y1 - SHOE_ZONE * (y1 - y0))] = False
+    if shoe_px.sum() < SHOE_MIN_PX:
+        return 0
+    V = mesh.vertices
+    floor, height = V[:, 1].min(), np.ptp(V[:, 1])
+    low = V[:, 1] < floor + SHOE_ZONE * height
+    src = known & low & (photo_lab == SHOES)
+    if src.sum() >= 20:
+        top = float(np.percentile(V[src, 1], 95))
+        target = ~known & low & (V[:, 1] < top)
+        vcol[target] = harmonic_fill(mesh, np.where(src[:, None], vc, 0.0), src)[target]
+    else:
+        top = floor + 0.4 * SHOE_ZONE * height
+        target = ~known & low & (V[:, 1] < top)
+        vcol[target] = np.median(rgba[shoe_px][:, :3], 0)
+    return int(target.sum())
 
 
 def wrapping_skin(parts: np.ndarray, alpha: np.ndarray) -> np.ndarray:
@@ -297,7 +333,8 @@ def welded(m: trimesh.Trimesh, tol: float = 1e-6) -> tuple[trimesh.Trimesh, np.n
 
 def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray,
                  rgba: np.ndarray, proj, parts: np.ndarray | None = None,
-                 hair_above_y: float | None = None, back_of_head: tuple | None = None) -> tuple[np.ndarray, dict]:
+                 hair_above_y: float | None = None, back_of_head: tuple | None = None,
+                 full: bool = False) -> tuple[np.ndarray, dict]:
     """low: decimated mesh with UVs; occlusion is tested against it too, because the baked texel positions lie
     on it (testing them against the dense mesh blocked concave spots such as eye sockets, where the decimated
     surface sits a few millimetres behind the dense one). `dense` is unused and kept for API stability.
@@ -333,6 +370,8 @@ def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarra
         wraps = wrapping_skin(parts, rgba[..., 3])
         back_skin = wraps[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)]
         vcol, vlab = part_fill(weld, seed, known, lab, vcol, photo_lab, back_skin)
+        if full:                                     # (a bust's label 5 is a mug or a bag, not shoes)
+            fill_shoes(weld, vc, vcol, known, photo_lab, parts, rgba)
         hair_src = known & (lab == HAIR)
         hair_n = int(hair_src.sum())
         hair_px = (parts == HAIR) & (rgba[..., 3] > 0.9)

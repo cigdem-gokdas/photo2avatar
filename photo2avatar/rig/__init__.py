@@ -19,7 +19,7 @@ from scipy.spatial import cKDTree
 
 from .. import blender
 from ..post import load_landmarks
-from ..post.texture import save_png
+from ..post.texture import save_png, welded
 from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
 from .template import Template, ensure_template
 from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture, recolour_eye
@@ -52,14 +52,51 @@ def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict) -> np
     keep = ~gone[statue.faces].any(1)
     # drop small islands left inside the face
     # (statue vertices are split along UV seams: label components on the position-welded mesh)
-    from ..post.texture import welded
-
     sub, _ = welded(trimesh.Trimesh(statue.vertices, statue.faces[keep], process=False))
     labels = trimesh.graph.connected_component_labels(sub.face_adjacency, node_count=len(sub.faces))
     counts = np.bincount(labels)
     idx = np.where(keep)[0]
     keep[idx[counts[labels] < MIN_SHELL_ISLAND]] = False
     return keep
+
+
+def dive_shell(statue: trimesh.Trimesh, keep: np.ndarray, body: trimesh.Trimesh) -> trimesh.Trimesh:
+    """The statue with its cut edge (the border of the faces in `keep`) taken under the template surface
+    `body`: SHELL_DIVE_M behind it at the edge, fading to no change SHELL_DIVE_FADE_M away. Depths are measured
+    from the template itself, not from the statue: the face is fitted to the statue only to within a
+    millimetre or so, and an edge pushed a fixed distance in from the statue was left in front of the face
+    wherever the fit came out deeper, a jagged step that rendered as a dark crack along the seam."""
+    out = statue.copy()
+    weld, inv = welded(statue)
+
+    def edges(faces):
+        e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+        return e[:, 0].astype(np.int64) * len(weld.vertices) + e[:, 1]
+
+    # the cut: edges of kept faces that a removed face shares (the statue's own open borders stay put)
+    kept, cut = edges(weld.faces[keep]), edges(weld.faces[~keep])
+    u, cnt = np.unique(kept, return_counts=True)
+    once = u[cnt == 1]
+    once = once[np.isin(once, cut)]
+    border = np.unique(np.r_[once // len(weld.vertices), once % len(weld.vertices)])
+    if not len(border) or not len(body.faces):
+        return out
+    V = np.asarray(statue.vertices)
+    to_edge, _ = cKDTree(weld.vertices[border]).query(V)
+    near = np.where(to_edge < SHELL_DIVE_FADE_M)[0]
+    c, dist, tri = trimesh.proximity.closest_point(body, V[near])
+    n = body.face_normals[tri]
+    depth = SHELL_DIVE_M * (1 - sstep(0.0, SHELL_DIVE_FADE_M, to_edge[near]))
+    # only where the template lies over the statue (not across the head, nor facing away from it)
+    over = (dist < 0.01) & ((np.asarray(statue.vertex_normals)[near] * n).sum(1) > 0.2)
+    push = np.where(over, np.clip(((V[near] - c) * n).sum(1) + depth, 0, None), 0.0)
+    Vn = V.copy()
+    Vn[near] -= push[:, None] * n
+    # coincident copies (UV seams) move together
+    _, first = np.unique(inv, return_index=True)
+    Vn = Vn[first][inv]
+    out.vertices = Vn
+    return out
 
 
 def hand_skin(rgba: np.ndarray, parts: np.ndarray, pose: dict | None) -> np.ndarray:
@@ -187,15 +224,9 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         full = bool(limbs)
 
     keep_faces = shell_faces(statue, f, tpl, reg)
-    # the statue dives under the template towards its cut edge, so the two surfaces cross smoothly instead
-    # of the edge showing as a line
-    sunk = statue.copy()
-    gone = np.setdiff1d(np.arange(len(sunk.vertices)), np.unique(sunk.faces[keep_faces]))
-    if len(gone):
-        to_hole, _ = cKDTree(sunk.vertices[gone]).query(sunk.vertices)
-        push = SHELL_DIVE_M * (1 - sstep(0.0, SHELL_DIVE_FADE_M, to_hole))
-        sunk.vertices = sunk.vertices - sunk.vertex_normals * push[:, None]
-    shell = sunk.submesh([np.where(keep_faces)[0]], append=True)
+    body = trimesh.Trimesh(f.verts["body"], tpl.data["body/tris"][reg["keep"][tpl.data["body/tris"]].all(1)],
+                           process=False)
+    shell = dive_shell(statue, keep_faces, body).submesh([np.where(keep_faces)[0]], append=True)
 
     # stand on the skeleton's feet: viewers such as TalkingHead frame a person of real height
     lift = np.zeros(3) if full else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])

@@ -139,3 +139,28 @@ def test_recolour_eye_keeps_pattern_takes_colour(tmp_path):
     assert np.allclose(out[(d > 0.2) & (d2 > 0.2)], 0.85, atol=0.01)                  # the white untouched
     lum = out[ring] @ [0.2126, 0.7152, 0.0722]
     assert lum.std() > 0.02                                                              # the pattern kept
+
+
+def test_dive_shell_takes_the_cut_edge_under_the_template():
+    import trimesh
+
+    from photo2avatar.rig import SHELL_DIVE_FADE_M, SHELL_DIVE_M, dive_shell
+
+    # a 6 cm statue sheet facing +z with 2 mm cells; the template face covers its middle, fitted 1 mm in front
+    g = np.linspace(-0.03, 0.03, 31)
+    xx, yy = np.meshgrid(g, g)
+    V = np.c_[xx.ravel(), yy.ravel(), np.zeros(xx.size)]
+    i = np.arange(30)[:, None] * 31 + np.arange(30)[None, :]
+    F = np.concatenate([np.c_[i.ravel(), i.ravel() + 1, i.ravel() + 32], np.c_[i.ravel(), i.ravel() + 32,
+                                                                                 i.ravel() + 31]])
+    statue = trimesh.Trimesh(V, F, process=False)
+    body = trimesh.Trimesh(V + [0, 0, 0.001], F, process=False)
+    c = statue.triangles_center
+    keep = np.abs(c[:, :2]).max(1) > 0.01                       # a square hole in the middle
+    out = dive_shell(statue, keep, body).vertices
+    used = np.unique(F[keep])
+    rim = used[np.abs(V[used, :2]).max(1) <= 0.0101]
+    assert np.allclose(out[rim, 2], 0.001 - SHELL_DIVE_M)       # the edge sits SHELL_DIVE_M behind the face
+    far = used[np.abs(V[used, :2]).max(1) > 0.01 + SHELL_DIVE_FADE_M]
+    assert np.allclose(out[far], V[far])                         # the rest of the statue is untouched
+    assert (out[:, 2] <= 1e-12).all()                            # nothing is pulled forward

@@ -93,7 +93,15 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
         if alpha is not None:
             w *= smoothstep(0.85, 0.98, bilinear(alpha[..., None], uvp)[:, 0])
         sel = w > 0
-        col[sel] = col[sel] * (1 - w[sel, None]) + to_albedo(photo.sample(uvp[sel])) * w[sel, None]
+        pc = to_albedo(photo.sample(uvp[sel]))
+        # the photo's colours to the statue's on average (a gain per channel over the blended area): the
+        # statue's texture took them through the image-to-3D model and its own fill, and an unmatched patch
+        # showed as a lighter mask round the nose and mouth
+        both = w[sel] > 0.3
+        if both.sum() > 500:
+            gain = np.median(col[sel][both], 0) / np.maximum(np.median(pc[both], 0), 1e-3)
+            pc = pc * np.clip(gain, 1 / PHOTO_GAIN_MAX, PHOTO_GAIN_MAX)
+        col[sel] = col[sel] * (1 - w[sel, None]) + pc * w[sel, None]
     m = np.einsum("ij,ij->i", b, mouth[t].astype(float))
     col = col * (1 - m[:, None]) + MOUTH_RGB * m[:, None]
     if eyes is not None and eye_ring is not None and side is not None:
@@ -177,6 +185,7 @@ def eye_texture_iris(path) -> np.ndarray:
     return np.median(np.concatenate(vals), 0)
 
 
+PHOTO_GAIN_MAX = 1.35                          # at most this much colour correction of the photo on the face
 IRIS_CENTRES = ((0.29, 0.70), (0.70, 0.29))   # MPFB eye textures: two eyes on the diagonal (u, v from the top)
 IRIS_R, PUPIL_R = 0.112, 0.036                 # iris and pupil radius, in texture widths
 IRIS_PHOTO_HUE = 0.5                           # share of the iris hue taken from the photo
