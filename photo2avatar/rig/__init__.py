@@ -28,6 +28,7 @@ COVER_M = 0.006          # statue surface this close to the template face is rep
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
+SKIN_MIN_SAT = 0.15      # forearm texels that count as skin for the hands' colour
 HAND_SKIN = "young_caucasian_female/young_lightskinned_female_diffuse.png"   # MPFB CC0, tinted per photo
 
 
@@ -149,6 +150,12 @@ def forearm_albedo(statue: trimesh.Trimesh, joints: dict) -> np.ndarray | None:
         return None
     px = tex[((1 - uv[sel, 1]) * (H - 1)).round().astype(int).clip(0, H - 1),
              (uv[sel, 0] * (W - 1)).round().astype(int).clip(0, W - 1)]
+    # skin only: an arm hanging against the body also samples the clothes beside it (grey leggings made a
+    # grey hand)
+    mx, mn = px.max(1), px.min(1)
+    skin = (px[:, 0] >= px[:, 1]) & (px[:, 1] >= px[:, 2]) & ((mx - mn) / np.maximum(mx, 1e-6) > SKIN_MIN_SAT)
+    if skin.sum() >= 0.2 * len(px) and skin.sum() >= 30:
+        px = px[skin]
     return np.median(px, 0)
 
 
