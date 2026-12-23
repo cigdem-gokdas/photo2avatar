@@ -1,8 +1,8 @@
 """Texture from one photo: project it where the surface faces the camera, fill the rest along the surface.
 
 Visible = the front ray from the point to the camera is free, the normal faces the camera and the photo's
-alpha is solid there. Everything else (back, sides, under the chin) gets a harmonic fill of the visible
-colours over the mesh, so the back of the hair stays hair-coloured and the back of a shirt shirt-coloured.
+alpha is solid there. Everything else (back, sides, under the chin) is filled by material: hair, skin and
+garments as the photo shows them at the person's outline at the same height (post/hidden.py).
 """
 
 from __future__ import annotations
@@ -13,18 +13,20 @@ import trimesh
 from PIL import Image
 from scipy import ndimage
 from scipy.sparse.linalg import spsolve
-from scipy.spatial import cKDTree
 
-FACING = (0.15, 0.45)        # n·view: below the first no photo colour, above the second full photo colour
+from . import hidden
+
+FACING = (0.2, 0.5)        # n·view: below the first no photo colour, above the second full photo colour
 SOURCE_FACING = 0.35         # fill sources must face the camera more: grazing samples carry background
 SOURCE_ERODE_PX = 5          # ... and sit this far inside the cut-out
 EPS = 1e-3                   # ray start offset along the normal (m)
 HAIR = 1                     # prep part label
+BORDER_SHARPNESS = 6         # how crisply one material passes into the next within a triangle
 CHROMA = 1.6                 # photo -> albedo colour gain, see to_albedo
 EXPOSURE = 0.5               # photo -> albedo brightness, in linear light (see to_albedo)
 
 
-def to_albedo(rgb: np.ndarray, chroma: float | None = None) -> np.ndarray:
+def to_albedo(rgb: np.ndarray, chroma: float | np.ndarray | None = None) -> np.ndarray:
     """Photo colours -> albedo for real-time viewers: colour away from grey is scaled in linear light, brightness
     kept. A photo's colours are already lit and tone mapped (camera curve, often a filmic look); lit again
     by a viewer's lights and tone mapper (TalkingHead: ACES) they lose most of their colour, so skin came out
@@ -106,16 +108,21 @@ def mask_hands(rgba: np.ndarray, pose: dict) -> np.ndarray:
 
 SHALLOW_M = 0.006            # an occluder closer than this in front of a point does not hide it ...
 SHALLOW_FACING = 0.6         # ... where the point faces the camera (hair behind a shoulder does not)
+TOUCHING_M = 0.003           # ... and one closer than this hides nothing, whichever way the point faces: two
+                             # layers of cloth this close pass through each other in the decimated mesh
 
 
 def photo_weight(mesh: trimesh.Trimesh, P: np.ndarray, N: np.ndarray, rgba: np.ndarray,
                  proj) -> tuple[np.ndarray, np.ndarray]:
     """(weight in [0, 1], photo colour) for surface points P with normals N."""
-    w = smoothstep(*FACING, N[:, 2])
+    # a point facing away has a surface in front of it, unless a thin layer's inside pokes out through its
+    # outside: then the camera sees it, and it takes the photo like the outside does
+    w = smoothstep(*FACING, np.abs(N[:, 2]))
     cand = np.nonzero(w > 0)[0]
     blocked = np.zeros(len(P), bool)
     if len(cand):
         o = P[cand] + N[cand] * EPS
+        o[:, 2] = np.maximum(o[:, 2], P[cand, 2])
         loc, ray, tri = mesh.ray.intersects_location(o, np.tile([0.0, 0.0, 1.0], (len(cand), 1)),
                                                      multiple_hits=True)
         # a surface only millimetres behind the one the camera sees (legs inside a skirt, poking through it
@@ -133,7 +140,8 @@ def photo_weight(mesh: trimesh.Trimesh, P: np.ndarray, N: np.ndarray, rgba: np.n
         hit = deepest > -np.inf
         shallow = (hit & (deepest < SHALLOW_M) & (N[cand, 2] >= SHALLOW_FACING)
                    & (mesh.face_normals[front_tri.clip(0), 2] >= SHALLOW_FACING))
-        blocked[cand] = hit & ~shallow
+        touching = deepest < TOUCHING_M
+        blocked[cand] = hit & ~shallow & ~touching
     uv = proj.px(P)
     s = bilinear(rgba, uv)
     w = w * ~blocked * smoothstep(0.85, 0.98, s[:, 3])
@@ -155,140 +163,6 @@ def harmonic_fill(mesh: trimesh.Trimesh, colors: np.ndarray, known: np.ndarray) 
     return out.clip(0, 1)
 
 
-CLOTHES = 4
-SKIN = (2, 3)                # body skin, face skin
-WRAP_LOOK_PX = 8             # how far past a skin run to look for background or hair
-WRAP_MIN_SHARE = 0.5         # ... or the share of the body's width a skin run must cover to wrap round
-GARMENT_LABEL0 = 40          # garments found inside the clothes label: 40, 41, ...
-GARMENT_MIN_GAP = 0.09       # chromaticity gap between garments (top vs leggings ~0.19, lit vs shaded ~0.06)
-
-
-def wrapping_skin(parts: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    """Skin pixels whose horizontal run reaches the background or hair on some side: arms, the neck, a bare
-    midriff continue round the body. A run with clothes on both sides (an open collar) is skin only in front."""
-    skin = np.isin(parts, SKIN)
-    out = np.zeros_like(skin)
-    H, W = skin.shape
-    for y in np.nonzero(skin.any(1))[0]:
-        row = skin[y]
-        d = np.diff(np.r_[0, row.astype(np.int8), 0])
-        for a, b in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0], strict=True):
-            near = np.r_[np.arange(max(a - WRAP_LOOK_PX, 0), a), np.arange(b, min(b + WRAP_LOOK_PX, W))]
-            open_ = a == 0 or b == W or bool(((alpha[y, near] < 0.5) | (parts[y, near] == HAIR)).any())
-            if not open_:                            # or most of the body's width here (a bare midriff
-                solid = alpha[y] >= 0.5              # whose sides the labels call clothes)
-                lo = a - np.argmin(solid[a::-1]) if not solid[:a + 1].all() else 0
-                hi = b + np.argmin(solid[b:]) if not solid[b:].all() else W
-                open_ = (b - a) > WRAP_MIN_SHARE * (hi - lo)
-            out[y, a:b] = open_
-    return out
-
-
-def split_garments(lab: np.ndarray, known: np.ndarray, colors: np.ndarray, P: np.ndarray,
-                   max_k: int = 4) -> np.ndarray:
-    """The person-part labels have one "clothes" class: a blue top and grey leggings are one part, and
-    their hidden backs would blend. Split the visible clothes by colour (smoothed over neighbours first, so
-    stripes and prints stay one garment) with k-means, adding clusters while they explain the colour much
-    better; every visible clothes vertex gets its garment's label."""
-    idx = np.nonzero(known & (lab == CLOTHES))[0]
-    out = lab.copy()
-    if len(idx) < 200:
-        return out
-    tree = cKDTree(P[idx])
-    _, nb = tree.query(P[idx], k=min(24, len(idx)))
-    rgb = colors[idx][nb].mean(1)                      # local average: a striped shirt is one colour
-    # hue and saturation only (chromaticity): light and shade on one shirt must not split it in two
-    col = rgb / (rgb.sum(1, keepdims=True) + 0.05)
-    rng = np.random.default_rng(0)
-
-    def kmeans(k):
-        c = col[rng.choice(len(col), k, replace=False)]
-        for _ in range(25):
-            a = ((col[:, None] - c[None]) ** 2).sum(-1).argmin(1)
-            c = np.array([col[a == i].mean(0) if (a == i).any() else c[i] for i in range(k)])
-        return a, float(((col - c[a]) ** 2).sum())
-
-    best, err = np.zeros(len(idx), int), float(((col - col.mean(0)) ** 2).sum())
-    for k in range(2, max_k + 1):
-        a, e = kmeans(k)
-        sizes = np.bincount(a, minlength=k) / len(a)
-        cents = np.array([col[a == i].mean(0) for i in range(k)])
-        gap = min(np.linalg.norm(cents[i] - cents[j]) for i in range(k) for j in range(i))
-        if e > 0.5 * err or sizes.min() < 0.05 or gap < GARMENT_MIN_GAP:
-            break
-        best, err = a, e
-    out[idx] = GARMENT_LABEL0 + best
-    return out
-
-
-PHOTO_LABEL_BIAS = 0.5      # a hidden vertex's distance to the part the photo shows in front of it counts half
-
-
-def part_fill(mesh: trimesh.Trimesh, colors: np.ndarray, known: np.ndarray, labels: np.ndarray,
-              fallback: np.ndarray, photo_labels: np.ndarray | None = None,
-              back_skin: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Harmonic fill that keeps parts apart: every hidden vertex takes the label of the nearest visible part
-    along the surface, and each label is filled only from its own visible vertices, so the back of a shirt is
-    shirt and not a blend of shirt, hair and skin. `photo_labels` (the label at each vertex's pixel) breaks
-    near ties in favour of what the photo shows there: the hidden front of a skirt under a hand is skirt,
-    even where the legs inside the skirt are nearer along the surface. Vertices whose part has no source keep
-    `fallback`. Returns (colours, per-vertex label)."""
-    from scipy.sparse.csgraph import dijkstra
-
-    n = len(mesh.vertices)
-    e = mesh.edges_unique
-    w = np.linalg.norm(mesh.vertices[e[:, 0]] - mesh.vertices[e[:, 1]], axis=1) + 1e-9
-    G = sp.coo_matrix((w, (e[:, 0], e[:, 1])), shape=(n, n)).tocsr()
-    lab = labels.copy()
-    groups = np.unique(labels[known])
-    if not len(groups):
-        return fallback, lab
-    dist = np.full((len(groups), n), np.inf)
-    for i, g in enumerate(groups):
-        dist[i] = dijkstra(G, directed=False, indices=np.nonzero(known & (labels == g))[0], min_only=True)
-        if photo_labels is not None:
-            # only for surface facing the camera: what the photo shows at a back vertex's pixel is the front
-            same = (photo_labels == (CLOTHES if g >= GARMENT_LABEL0 else g)) & (mesh.vertex_normals[:, 2] > 0)
-            dist[i, same] *= PHOTO_LABEL_BIAS
-            if g in SKIN:
-                # hidden surface facing away becomes skin only where the photo shows skin in front of it:
-                # otherwise the neck's skin runs down the back of a shirt
-                bare = back_skin if back_skin is not None else np.isin(photo_labels, list(SKIN))
-                away = (mesh.vertex_normals[:, 2] <= 0) & ~bare
-                dist[i, away & ~known] = np.inf
-    best = dist.argmin(0)
-    reach = np.isfinite(dist.min(0))
-    lab[~known & reach] = groups[best[~known & reach]]
-    out = fallback.copy()
-    for g in np.unique(lab[~known]):
-        part = lab == g
-        if not (known & part).any():
-            continue
-        idx = np.nonzero(part)[0]
-        remap = -np.ones(n, int)
-        remap[idx] = np.arange(len(idx))
-        fe = e[part[e[:, 0]] & part[e[:, 1]]]
-        A = sp.coo_matrix((np.ones(2 * len(fe)), (np.r_[remap[fe[:, 0]], remap[fe[:, 1]]],
-                                                   np.r_[remap[fe[:, 1]], remap[fe[:, 0]]])),
-                          shape=(len(idx), len(idx))).tocsr()
-        L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
-        k_in = known[idx]
-        u, k = np.nonzero(~k_in)[0], np.nonzero(k_in)[0]
-        if not len(u):
-            continue
-        # unknown vertices cut off from this part's sources (no edge path inside the part) keep the fallback
-        ncomp, comp = sp.csgraph.connected_components(A, directed=False)
-        fed = np.isin(comp, np.unique(comp[k]))
-        u = u[fed[u]]
-        if not len(u):
-            continue
-        Luu = L[u][:, u].tocsc() + sp.identity(len(u)) * 1e-9
-        rhs = -(L[u][:, k] @ colors[idx[k]])
-        out[idx[u]] = np.column_stack([spsolve(Luu, rhs[:, c]) for c in range(colors.shape[1])]).clip(0, 1)
-    out[known] = colors[known]
-    return out, lab
-
-
 def welded(m: trimesh.Trimesh, tol: float = 1e-6) -> tuple[trimesh.Trimesh, np.ndarray]:
     """Mesh with coincident vertices merged, and the old -> new vertex index."""
     key = np.round(np.asarray(m.vertices) / tol).astype(np.int64)
@@ -297,93 +171,221 @@ def welded(m: trimesh.Trimesh, tol: float = 1e-6) -> tuple[trimesh.Trimesh, np.n
     return trimesh.Trimesh(np.asarray(m.vertices)[first], inv[m.faces], process=False), inv
 
 
-def make_texture(low: trimesh.Trimesh, dense: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray,
-                 rgba: np.ndarray, proj, parts: np.ndarray | None = None,
-                 hair_above_y: float | None = None, back_of_head: tuple | None = None) -> tuple[np.ndarray, dict]:
+HAIR_CHROMA = 1.15           # hair keeps close to the photo's hue: the skin's gain turned ash brown to ginger
+
+
+SEEN_BLUR = 0.008            # share of the body's height the photo is blurred by to tell a garment by its colour
+SEEN_MATCH = 9.0             # colour distance (post/hidden.py) up to which a seen point is one of the materials
+AWAY = -0.2                  # n·view under which a hidden point goes by the photo's outline in its row
+EAR_DEPTH = 0.035            # m: ears reach this far behind the face oval's ends
+EAR_STICKS_OUT = 0.012       # m from the outline inwards that is ear and not the skull behind it
+HAIR_HANGS = 0.05            # share of the body's height hair may reach below the last row that shows it, where ...
+HAIR_STEP = 0.25             # ... the person gets narrower by this share (a bob's end, not a jaw)
+NECK_DROP = 0.05             # m below the nape's hairline that is neck, when the photo's outline is bare there
+
+
+def bare_outline(solid: np.ndarray, parts: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per pixel position: on the person, with no hair on that side of the row (the half of its stretch), and the
+    distance to the person's outline there in pixels."""
+    H, W = solid.shape
+    hair, edge = np.zeros((H, W), bool), np.zeros((H, W))
+    drop = HAIR_HANGS * np.ptp(np.nonzero(solid.any(1))[0])
+    for t in hidden.tracks(solid)[0]:
+        last, width = -H, 0                           # the last row with hair at both ends, and its width
+        for i, (a, b) in enumerate(zip(t.a, t.b, strict=True)):
+            y, c, m = t.y0 + i, (a + b) // 2, max(3, (b - a) // 10)
+            left, right = (parts[y, a:a + m] == HAIR).any(), (parts[y, b - m:b] == HAIR).any()
+            if left and right:
+                last, width = y, b - a
+            # a bob hangs lower on the statue than the photo's outline shows, where that steps in to the neck
+            hangs = y - last < drop and b - a < (1 - HAIR_STEP) * width
+            hair[y, max(a - 8, 0):c], hair[y, c:b + 8] = left or hangs, right or hangs
+            edge[y, max(a - 8, 0):c], edge[y, c:b + 8] = a, b
+    iy, ix = np.round(uv[:, 1]).astype(int).clip(0, H - 1), np.round(uv[:, 0]).astype(int).clip(0, W - 1)
+    return ~hair[iy, ix] & solid[iy, ix], np.abs(edge[iy, ix] - uv[:, 0])
+
+
+def on_neck(V: np.ndarray, nape_y: float, cx: float, ear_z: float, half_w: float) -> np.ndarray:
+    """The neck's own surface just under the hairline: near its axis, so a ponytail hanging behind it is not."""
+    r = np.hypot(V[:, 0] - cx, V[:, 2] - (ear_z - 0.3 * half_w))
+    band = (V[:, 1] < nape_y - 0.4 * NECK_DROP) & (V[:, 1] > nape_y - 1.4 * NECK_DROP)
+    return band & (r < 0.8 * half_w)
+
+
+HIGHLIGHT = 0.6              # how far the photo's broad highlights on hair are taken back to its usual brightness
+
+
+def calm_hair(rgba: np.ndarray, hair: np.ndarray) -> np.ndarray:
+    """Copy of the photo with the broad highlights on the hair (a rim light, the shine of a lit crown) taken
+    down: baked into the texture they would turn with the head. Single strands keep their contrast."""
+    if hair.sum() < 300:
+        return rgba
+    lum = rgba[..., :3] @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    size = max(np.sqrt(hair.sum()) * 0.05, 1.5)
+    broad = ndimage.gaussian_filter(np.where(hair, lum, 0.0), size) / np.maximum(
+        ndimage.gaussian_filter(hair.astype(np.float32), size), 1e-3)
+    usual = float(np.median(lum[hair]))
+    gain = np.where(hair, (usual / np.maximum(broad, usual)) ** HIGHLIGHT, 1.0)
+    out = rgba.copy()
+    out[..., :3] *= gain[..., None].astype(rgba.dtype)
+    return out
+
+
+def is_glare(seen: np.ndarray, plain: np.ndarray, facing: np.ndarray) -> np.ndarray:
+    """How far (0-1) a photo colour is a rim light's glare: much brighter than the material's plain colour on
+    surface that turns away from the camera. Stretched over a shoulder it looked like spilt paint."""
+    lum = np.array([0.2126, 0.7152, 0.0722])
+    ratio = (seen @ lum) / np.maximum(plain @ lum, 0.05)
+    return smoothstep(1.12, 1.4, ratio) * (1 - smoothstep(0.6, 0.9, facing))
+
+
+def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known: np.ndarray, rgba: np.ndarray,
+                   proj, parts: np.ndarray, solid: np.ndarray, hair_above_y: float | None,
+                   back_of_head: tuple | None) -> tuple[np.ndarray, np.ndarray, dict] | None:
+    """For the welded mesh: (vertices, labels) soft shares, (labels, vertices, 3) each label's colour at every
+    vertex, and stats. Label 0 is hair, the others are the photo's materials (post/hidden.py)."""
+    mats = hidden.read_materials(rgba, parts, solid)
+    if mats is None:
+        return None
+    H, W = parts.shape
+    V = weld.vertices
+    n = len(V)
+    uv = proj.px(V)
+    ix, iy = np.round(uv[:, 0]).astype(int).clip(0, W - 1), np.round(uv[:, 1]).astype(int).clip(0, H - 1)
+    votes = mats.votes(uv)
+    limb = mats.ids[iy, ix]
+    graph = hidden.crease_graph(weld)
+    # hair first: from the visible hair and the hidden top and back of the head, along the surface
+    hair_seen = known & (parts[iy, ix] == HAIR)
+    hair_px = (parts == HAIR) & (rgba[..., 3] > 0.9)
+    has_hair = hair_above_y is not None and (hair_seen.sum() > 50 or hair_px.sum() > 300)
+    seeds = np.full(n, -1)
+    seeds[known] = 1
+    seeds[hair_seen] = 0
+    if has_hair:
+        target = ~known & (V[:, 1] > hair_above_y)
+        if back_of_head is not None:
+            # and the back of the skull down to the nape: behind the ears, within the head's width
+            nape_y, ear_z, cx, half_w = back_of_head
+            target |= ~known & (V[:, 1] > nape_y) & (V[:, 2] < ear_z) & (np.abs(V[:, 0] - cx) < half_w)
+            # not hair where the photo's outline is bare: the cheek and ear on that side, the neck below
+            bare, inset = bare_outline(solid, parts, uv)
+            inset = inset * np.ptp(V[:, 1]) / max(np.ptp(uv[:, 1]), 1e-6)            # pixels -> metres
+            side = (V[:, 2] > ear_z) | ((inset < EAR_STICKS_OUT) & (V[:, 2] > ear_z - EAR_DEPTH))
+            seeds[~known & bare & side & (V[:, 1] < hair_above_y)] = 1
+            seeds[~known & bare & on_neck(V, nape_y, cx, ear_z, half_w)] = 1
+        seeds[target & (seeds != 1)] = 0
+    is_hair = hidden.spread(graph, seeds) == 0 if (seeds == 0).any() else np.zeros(n, bool)
+    # everything else: seen points by their colour, points facing away by their row, the rest (and what lies
+    # near a border) by the nearest of these along the surface
+    size = max(SEEN_BLUR * mats.height, 1.0)          # stripes and prints blur into their garment's colour ...
+    seen = np.zeros((n, 3))
+    for on in (np.isin(parts, hidden.SKIN_PARTS), ~np.isin(parts, (*hidden.SKIN_PARTS, HAIR))):   # ... not skin
+        at = on[iy, ix]
+        on = on & (rgba[..., 3] > 0.5)
+        soft = [ndimage.gaussian_filter(np.where(on, x, 0.0), size) for x in (*np.moveaxis(rgba[..., :3], 2, 0), on)]
+        seen[at] = np.stack([(x / np.maximum(soft[3], 1e-3))[iy, ix] for x in soft[:3]], 1)[at]
+    gap = np.linalg.norm(hidden.to_lab(seen)[:, None] - hidden.to_lab(mats.colour)[None], axis=2)
+    gap[~hidden.shown_near(mats, uv[:, 1])] = np.inf
+    mine = np.where(gap.min(1) < SEEN_MATCH, gap.argmin(1), -1)
+    away = (votes.max(1) >= hidden.SEED_MARGIN) & (vn[:, 2] < AWAY)
+    seeds = np.where(known, mine, np.where(away, votes.argmax(1), -1))
+    seeds[is_hair] = -1
+    lab = 1 + hidden.spread(graph, seeds)
+    lab[is_hair] = 0
+    # colours: the material's own, near the visible surface shifted to the shade it has there
+    base = np.vstack([np.median(vc[hair_seen], 0) if hair_seen.sum() > 50 else
+                      np.median(rgba[hair_px][:, :3], 0) if hair_px.any() else mats.colour[0], mats.colour])
+    for g in range(len(mats.colour)):                 # the whole seen part, not only its shaded outline
+        part = known & (lab == g + 1) & (mine == g)
+        if part.sum() > 50:
+            base[g + 1] = np.median(seen[part], 0)
+    colours = np.zeros((len(base), n, 3), np.float32)
+    glare = is_glare(vc, base[lab], vn[:, 2]) > 0.3
+    for g in range(len(base)):
+        own = np.tile(base[g], (n, 1))
+        if g > 0 and mats.skin[g - 1]:                # skin differs from limb to limb (pale arms, tanned legs)
+            for t in np.unique(limb):
+                part = known & (lab == g) & (limb == t)
+                if part.sum() > 50:
+                    own[limb == t] = np.median(vc[part], 0)
+            own = hidden.neighbour_mean(weld, own, 20)
+        near = known & (lab == g) & ~glare & (
+            np.linalg.norm(hidden.to_lab(vc) - hidden.to_lab(own), axis=1) < hidden.OFFSET_MAX)
+        colours[g] = own
+        if near.any():
+            off = hidden.shade_offsets(weld, vc - own, near, hidden.OFFSET_REACH[int(g > 0 and mats.skin[g - 1])])
+            off[known & ~near] = 0
+            colours[g] = (own + off).clip(0, 1)
+    share = hidden.neighbour_mean(weld, np.eye(len(base))[lab], 10)
+    return share, colours, {"hair_sources": int(hair_seen.sum()), "materials": len(mats.colour)}
+
+
+def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, rgba: np.ndarray, proj,
+                 parts: np.ndarray | None = None, hair_above_y: float | None = None,
+                 back_of_head: tuple | None = None, solid: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """low: decimated mesh with UVs; occlusion is tested against it too, because the baked texel positions lie
     on it (testing them against the dense mesh blocked concave spots such as eye sockets, where the decimated
-    surface sits a few millimetres behind the dense one). `dense` is unused and kept for API stability.
+    surface sits a few millimetres behind the dense one).
 
     rgba: person.png as float (H, W, 4) in [0, 1]; proj: anything with px(points) -> pixels (Projection,
-    FaceWarp); parts: prep's part labels in the same frame.
-    Hidden surface above `hair_above_y` (the brows) is filled from hair only, so the top and back of the
-    head do not turn into a blend of hair and forehead. Returns (tex, tex, 3) float and stats.
+    FaceWarp); parts: prep's part labels in the same frame; solid: the person's mask when rgba has holes in it
+    (hands taken out by mask_hands).
+    Hidden surface above `hair_above_y` (the brows) and on the back of the head is hair.
+    Returns (tex, tex, 3) float and stats.
     """
-    # 1. vertex colours, photo where visible, harmonic fill elsewhere. UV seams split vertices, so this runs
-    #    on a copy welded by position: otherwise every UV island would be filled on its own
+    from ..rig.texture import rasterize
+
+    # 1. per vertex: the photo's colour where visible, material and colour where not. UV seams split
+    #    vertices, so this runs on a copy welded by position: otherwise every UV island would be on its own
     weld, inv = welded(low)
-    occ = weld
+    if parts is not None:
+        rgba = calm_hair(rgba, (parts == HAIR) & (rgba[..., 3] > 0.5))
     src = rgba.copy()
     src[..., 3] = ndimage.minimum_filter(rgba[..., 3], size=2 * SOURCE_ERODE_PX + 1)
     vn = weld.vertex_normals
-    vw, vc = photo_weight(occ, weld.vertices, vn, src, proj)
+    vw, vc = photo_weight(weld, weld.vertices, vn, src, proj)
     known = (vw > 0.5) & (vn[:, 2] > SOURCE_FACING)
-    seed = np.where(known[:, None], vc, 0.0)
-    vcol = harmonic_fill(weld, seed, known)
-    hair_n = 0
-    if parts is not None:
-        uv = np.round(proj.px(weld.vertices)).astype(int)
-        H_, W_ = parts.shape
-        lab = parts[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)].astype(int)
-        lab[known & (lab == 0)] = -1                 # visible but on the background label: its own group
-        lab = split_garments(lab, known, vc, weld.vertices)
-        photo_lab = parts[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)].astype(int)
-        # pixels masked out (hands resting on clothes) say nothing about the surface behind them
-        photo_lab[rgba[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1), 3] < 0.5] = -99
-        # skin carries onto the back only where it wraps round (arms, neck, a bare midriff), not behind an
-        # open collar
-        wraps = wrapping_skin(parts, rgba[..., 3])
-        back_skin = wraps[uv[:, 1].clip(0, H_ - 1), uv[:, 0].clip(0, W_ - 1)]
-        vcol, vlab = part_fill(weld, seed, known, lab, vcol, photo_lab, back_skin)
-        hair_src = known & (lab == HAIR)
-        hair_n = int(hair_src.sum())
-        hair_px = (parts == HAIR) & (rgba[..., 3] > 0.9)
-        if hair_above_y is not None and (hair_n > 50 or hair_px.sum() > 300):
-            # hidden surface above the brows is hair: from the visible hair, or with too little of it in
-            # view (hair pulled back), the photo's hair colour
-            V = weld.vertices
-            target = ~known & (V[:, 1] > hair_above_y)
-            if back_of_head is not None:
-                # and the back of the skull down to the nape: behind the ears, within the head's width
-                nape_y, ear_z, cx, half_w = back_of_head
-                target |= ~known & (V[:, 1] > nape_y) & (V[:, 2] < ear_z) & (np.abs(V[:, 0] - cx) < half_w)
-            if hair_n > 50:
-                vcol[target] = harmonic_fill(weld, np.where(hair_src[:, None], vc, 0.0), hair_src)[target]
-            else:
-                vcol[target] = np.median(rgba[hair_px][:, :3], 0)
-    # 2. per texel: photo where visible, blended into the interpolated fill
+    found = None if parts is None else hidden_colours(weld, vn, vc, known, rgba, proj, parts,
+                                                      rgba[..., 3] > 0.5 if solid is None else solid,
+                                                      hair_above_y, back_of_head)
+    if found is None:
+        fill = harmonic_fill(weld, np.where(known[:, None], vc, 0.0), known)
+        found = np.ones((len(fill), 1)), fill[None], {"hair_sources": 0, "materials": 0}
+    share, colours, stats = found
+    # 2. per texel: photo where visible, blended into the fill of its own triangle
     H, W = texpos.shape[:2]
-    ok = np.isfinite(texpos[..., 0])
+    tri, bary = rasterize(np.asarray(low.visual.uv)[low.faces], H)
+    ok = np.isfinite(texpos[..., 0]) & (tri >= 0)
     P, N = texpos[ok].astype(float), texnrm[ok].astype(float)
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
-    tw, tc = photo_weight(occ, P, N, rgba, proj)
-    # colour from nearby vertices that face the same way: where a hand lay on a skirt, the finger's vertices
-    # sit millimetres from the skirt's texels and would paint skin streaks onto it
-    d, j = cKDTree(weld.vertices).query(P, k=12)
-    agree = (np.einsum("nkc,nc->nk", vn[j], N) > 0.3).astype(float)
-    agree[agree.sum(1) == 0] = 1.0
-    wi = agree / (d + 1e-5)
-    fill = (vcol[j] * wi[..., None]).sum(1) / wi.sum(1, keepdims=True)
-    # texels inside a UV triangle: interpolate that triangle's own vertices (the nearest vertices in space can
-    # be on another surface, e.g. the legs a few centimetres inside a skirt); margin texels keep the above
-    from ..rig.texture import rasterize
-
-    if getattr(low.visual, "uv", None) is not None and H == W:
-        tri, bary = rasterize(np.asarray(low.visual.uv)[low.faces], H)
-        t_ok, b_ok = tri[ok], bary[ok]
-        inside = t_ok >= 0
-        fv = inv[np.asarray(low.faces)[t_ok[inside]]]
-        fill[inside] = (vcol[fv] * b_ok[inside][..., None]).sum(1)
+    tw, tc = photo_weight(weld, P, N, rgba, proj)
+    fv, fb = inv[np.asarray(low.faces)[tri[ok]]], bary[ok]
+    s = np.einsum("nk,nkg->ng", fb, share[fv]).clip(0, 1) ** BORDER_SHARPNESS
+    s /= s.sum(1, keepdims=True) + 1e-12
+    fill = np.zeros((len(P), 3))
+    for g in range(share.shape[1]):
+        on = np.nonzero(s[:, g] > 1e-3)[0]
+        c = np.einsum("nk,nkc->nc", fb[on], colours[g][fv[on]])
+        if g == 0 and stats["hair_sources"]:
+            hair = parts == HAIR
+            axis = weld.vertices[known][:, [0, 2]].mean(0) if back_of_head is None else back_of_head[2:0:-1]
+            c = c * hidden.strands(P[on], axis, hidden.hair_contrast(rgba[..., :3], hair))[:, None]
+        fill[on] += s[on, g, None] * c
+    tw = tw * (1 - is_glare(tc, fill, N[:, 2]))
     col = tw[:, None] * tc + (1 - tw[:, None]) * fill
+    chroma = np.full(len(P), CHROMA)
+    if parts is not None:
+        soft = ndimage.gaussian_filter((parts == HAIR).astype(np.float32), 1.0)[..., None]
+        in_hair = tw * bilinear(soft, proj.px(P))[:, 0] + (1 - tw) * (s[:, 0] if stats["materials"] else 0)
+        chroma += in_hair * (HAIR_CHROMA - CHROMA)
     tex = np.zeros((H, W, 3))
-    tex[ok] = col
+    tex[ok] = to_albedo(col.clip(0, 1), chroma[:, None])
     # 3. bleed into unused texels so mip-maps and seams do not pick up black
     if (~ok).any():
         _, (iy, ix) = ndimage.distance_transform_edt(~ok, return_indices=True)
         tex = tex[iy, ix]
-    stats = {"visible_vertices": float(known.mean()), "photo_texels": float((tw > 0.5).mean()),
-             "hair_sources": hair_n}
-    return to_albedo(tex.clip(0, 1)), stats
+    return tex, {"visible_vertices": float(known.mean()), "photo_texels": float((tw > 0.5).mean()), **stats}
 
 
 def save_png(tex: np.ndarray, path) -> None:

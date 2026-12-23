@@ -80,9 +80,9 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         back_of_head = (float(lm[MOUTH_TOP, 1]), float(ears[:, 2].min()), float(ears[:, 0].mean()),
                         float(abs(ears[0, 0] - ears[1, 0])) * 0.5 * HEAD_WIDTH)
     tex_rgba = mask_hands(rgba, face_meta["pose"]) if full and face_meta.get("pose") else rgba
-    albedo, stats = make_texture(low, c.mesh, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
+    albedo, stats = make_texture(low, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
                                  tex_rgba, photo_map, parts=parts, hair_above_y=brow_y,
-                                 back_of_head=back_of_head)
+                                 back_of_head=back_of_head, solid=rgba[..., 3] > 0.5)
     save_png(albedo, out / "albedo.png")
     low.visual = trimesh.visual.TextureVisuals(
         uv=low.visual.uv,

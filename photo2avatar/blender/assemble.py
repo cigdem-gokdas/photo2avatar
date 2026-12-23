@@ -73,6 +73,16 @@ def shell_weights(P, w):
 NO_HEAT = ("Hand", "Eye", "Orbicularis", "Jaw", "HeadTop_End", "Toe_End", "Breast", "Buttock")
 
 
+def matte(o):
+    """Cloth and hair without gloss: the statue's texture already holds the photo's highlights, and a viewer's
+    rim light (TalkingHead's is strong) laid a white sheen over dark hair and clothes."""
+    for m in o.data.materials:
+        bsdf = m.node_tree.nodes.get("Principled BSDF") if m and m.use_nodes else None
+        if bsdf:
+            bsdf.inputs["Roughness"].default_value = 1.0
+            bsdf.inputs["Specular IOR Level"].default_value = 0.1
+
+
 def heat_weights(shell, rig, sides=("Left", "Right")):
     """Blender's automatic (bone heat) weights for the whole statue, as {bone: per-vertex array}; vertices
     the heat solve leaves empty copy their nearest weighted neighbour."""
@@ -98,7 +108,9 @@ def heat_weights(shell, rig, sides=("Left", "Right")):
         shell.vertex_groups.remove(g)
     for m in list(shell.modifiers):
         shell.modifiers.remove(m)
-    total = sum(W.values()) if W else np.zeros(n)
+    if not W:
+        raise RuntimeError("bone heat found no weights: the statue's surface is broken")
+    total = sum(W.values())
     empty = total < 1e-3
     if empty.any() and (~empty).any():
         from mathutils.kdtree import KDTree
@@ -182,6 +194,7 @@ def aim(rig, bone, direction):
 
 
 TORN = 2.5          # edge stretch from the photo pose to the A-pose that marks a torn contact
+TORN_FACES = 12     # fewer stretched faces than this are a wrinkle, not a web: a patch would show more
 
 
 def _edge_lengths(o):
@@ -239,7 +252,22 @@ def _hand_capsule(rig, side):
     return np.array(h.head_local), np.array(d), 0.75 * n_fa, 0.22 * n_fa, Vector(h.head_local)
 
 
+def plane_cut(bm, near, co, no):
+    """Slice the faces whose vertices all satisfy `near` along a plane, so that what is removed beyond it
+    leaves a straight edge and not the zigzag of the mesh's own triangles."""
+    import bmesh
+    from mathutils import Vector
+
+    faces = [f for f in bm.faces if all(near[v.index] for v in f.verts)]
+    edges = {e for f in faces for e in f.edges}
+    verts = {v for f in faces for v in f.verts}
+    bmesh.ops.bisect_plane(bm, geom=[*verts, *edges, *faces], dist=1e-5, plane_co=Vector(co), plane_no=Vector(no))
+    bm.verts.ensure_lookup_table()
+    bm.verts.index_update()
+
+
 HAND_CUT_START = 0.01    # m past the wrist: the statue's arm end overlaps the template hand's wrist stub
+RIM_SLIDE = 0.012        # m, a little over the statue's edge length
 
 
 def _near_hands(rig, P, scale, sides):
@@ -286,7 +314,17 @@ def cut_hands(shell, rig, sides):
         if len(comp) < 2000 and _near_hands(rig, np.array([c.co[:] for c in comp]), 3.0, sides).all():
             loose += comp
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    fill_holes(bm, rim - set(loose))
+    # a straight edge: the arm's rim slides along the arm onto the cut's plane. (Slicing the triangles there
+    # instead leaves slivers, on which the bone heat solve fails for the whole body.)
+    rim -= set(loose)
+    for side in sides:
+        a, d, _, r, _ = _hand_capsule(rig, side)
+        for v in rim:
+            q = np.array(v.co[:]) - a
+            t = float(q @ d)
+            if abs(t - HAND_CUT_START) < RIM_SLIDE and np.linalg.norm(q - t * d) < 1.15 * r:
+                v.co = a + q + (HAND_CUT_START - t) * d
+    fill_holes(bm, rim)
     bm.to_mesh(shell.data)
     bm.free()
     shell.data.update()
@@ -326,7 +364,52 @@ def template_hands(body, rig, sides):
     return o, ref
 
 
-def place_hands(o, rig, ref, tex_path):
+WRIST_BLEND = 0.035   # m past the cut over which the hand goes from the arm's cross-section to its own
+
+
+def match_wrist(o, shell, rig, side, sx):
+    """Give the template hand's wrist the outline of the statue's arm where it was cut, so that the two meet
+    without a step; the stub inside the arm stays a little under its surface."""
+    a, d, _, r, _ = _hand_capsule(rig, side)
+    P = np.array([v.co[:] for v in shell.data.vertices])
+    t = (P - a) @ d
+    ring = P[(np.abs(t - HAND_CUT_START) < 0.006) & (np.linalg.norm(P - a - t[:, None] * d, axis=1) < 1.3 * r)]
+    if len(ring) < 8:
+        return
+    u = np.cross(d, [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    w = np.cross(d, u)
+    c = np.array([(ring - a) @ u, (ring - a) @ w])
+    c = (c.max(1) + c.min(1)) / 2
+    x, y = (ring - a) @ u - c[0], (ring - a) @ w - c[1]
+    ang = np.arctan2(y, x)
+    grid = np.linspace(-np.pi, np.pi, 24, endpoint=False)
+    # outline by angle: the outermost ring points near each direction (the cut's cap lies inside)
+    gap = np.abs((ang[None] - grid[:, None] + np.pi) % (2 * np.pi) - np.pi)
+    outline = np.array([np.hypot(x, y)[g < 0.2].max() if (g < 0.2).any() else np.nan for g in gap])
+    if np.isnan(outline).mean() > 0.3:
+        return
+    ok = ~np.isnan(outline)
+    outline = np.interp(grid, grid[ok], outline[ok], period=2 * np.pi)
+    for v in o.data.vertices:
+        if v.co.x * sx <= 0:
+            continue
+        q = np.array(v.co[:]) - a
+        s = float(q @ d)
+        f = 1 - float(sstep(HAND_CUT_START, HAND_CUT_START + WRIST_BLEND, s))
+        if f <= 0:
+            continue
+        px, py = q @ u - c[0] * f, q @ w - c[1] * f
+        rad = float(np.hypot(px, py))
+        if rad < 1e-6:
+            continue
+        goal = float(np.interp(np.arctan2(py, px), grid, outline, period=2 * np.pi))
+        goal *= 1 - 0.08 * float(sstep(HAND_CUT_START, HAND_CUT_START - 0.006, s)) if s < HAND_CUT_START else 1.0
+        k = 1 + f * (goal / rad - 1)
+        v.co = a + s * d + (px * k + c[0] * f) * u + (py * k + c[1] * f) * w
+
+
+def place_hands(o, rig, ref, tex_path, shell):
     """Move each template hand onto this rig's hand bone (rest pose), scaled with the forearm."""
     from mathutils import Matrix
 
@@ -340,6 +423,7 @@ def place_hands(o, rig, ref, tex_path):
         for v in o.data.vertices:
             if v.co.x * sx > 0:
                 v.co = M @ v.co
+        match_wrist(o, shell, rig, side, sx)
     o.data.update()
     m = bpy.data.materials.new("hands")
     m.use_nodes = True
@@ -358,8 +442,9 @@ def place_hands(o, rig, ref, tex_path):
 
 SHOE_TUCK = 0.012     # m: the statue's leg ends this far below the lowest point of the shoe's opening
 FOOT_REACH = 0.11     # m around the foot (heel to toes) where the statue's feet are cut
-INSTEP = 0.4          # share of the foot (ankle to toe tip) beyond which the leg is gone: statue there is foot
-ANKLE_R = 0.045       # m: statue further than this from the ankle, under the shoe's top, is foot too
+WIDE_LEG = 0.13       # m from front to back: a leg deeper than this above the shoe is a wide trouser leg
+HEM_CLEAR = 0.004     # m between such a leg's hem and the shoe under it ...
+HEM_BAND = 0.012      # ... looked at this far to either side of the hem's front
 
 
 def template_feet(rig):
@@ -420,33 +505,51 @@ def make_shoes(rig, ref, spec, floor):
     return o, opening
 
 
-def _near_feet(rig, P, tops, cover=None):
-    """Per point: within FOOT_REACH of a foot (heel to toe tip) and below its side's cut height, or, outside
-    the leg (over the instep and toes, or wider than an ankle), below the shoe's top there (`cover`: xy KD
-    tree of the shoe's vertices and their heights)."""
+def _along_foot(rig, side, P):
+    """(share of the way from ankle to toe tip, horizontal distance to that line) of points P."""
+    a = np.array(rig.data.bones[side + "Foot"].head_local)[:2]
+    ab = np.array(rig.data.bones[side + "ToeBase"].tail_local)[:2] - a
+    s = ((P[:, :2] - a) @ ab) / max(ab @ ab, 1e-9)
+    return s, np.linalg.norm(P[:, :2] - (a + np.clip(s, -0.3, 1.0)[:, None] * ab), axis=1)
+
+
+def _near_feet(rig, P, planes, lift=0.0):
+    """Per point: within FOOT_REACH of a foot (heel to toe tip) and below its side's cut plane raised by `lift`."""
     out = np.zeros(len(P), bool)
-    for side, top in tops.items():
-        a = np.array(rig.data.bones[side + "Foot"].head_local)
-        t = np.array(rig.data.bones[side + "ToeBase"].tail_local)
-        a[2] = t[2] = 0.0
-        q = P.copy()
-        q[:, 2] = 0.0
-        ab = t - a
-        s = ((q - a) @ ab) / max(ab @ ab, 1e-9)
-        sc = np.clip(s, -0.3, 1.0)
-        near = np.linalg.norm(q - (a + sc[:, None] * ab), axis=1) < FOOT_REACH
-        out |= near & (P[:, 2] < top)
-        if cover is not None:
-            kd, z = cover
-            wide = np.linalg.norm(q - a, axis=1) > ANKLE_R
-            for i in np.nonzero(near & ((s > INSTEP) | wide) & ~out)[0]:
-                hits = kd.find_range((P[i, 0], P[i, 1], 0.0), 0.02)
-                if hits and P[i, 2] < max(z[j] for _, j, _ in hits) + 0.005:
-                    out[i] = True
+    for side, (z0, slope) in planes.items():
+        s, r = _along_foot(rig, side, P)
+        h = P[:, 2] - z0 - slope * s - lift
+        out |= ((r < FOOT_REACH) & (h < 0)) | ((r < 1.6 * FOOT_REACH) & (h < -0.02))      # flippers reach far
     return out
 
 
-def cut_feet(shell, rig, tops, shoes):
+def foot_planes(rig, P, opening, shoes):
+    """Per side the plane that ends the statue's leg, as (height at the ankle, rise from ankle to toe tip). A
+    bare or tight leg ends level, inside the shoe. A trouser leg wider than that hangs over the shoe: its hem
+    starts as low at the heel and rises just enough to clear the shoe's top at the front."""
+    out = {}
+    for side, rim in opening.items():
+        low = rim - SHOE_TUCK
+        out[side] = (low, 0.0)
+        s, r = _along_foot(rig, side, P)
+        ring = (r < FOOT_REACH) & (P[:, 2] > rim + 0.05) & (P[:, 2] < rim + 0.08)      # above the instep
+        if ring.sum() < 10:
+            continue
+        back, front = np.percentile(s[ring], [2, 98])
+        bone, toe = rig.data.bones[side + "Foot"].head_local, rig.data.bones[side + "ToeBase"].tail_local
+        length = float(np.hypot(toe[0] - bone[0], toe[1] - bone[1]))
+        if (front - back) * length < WIDE_LEG:
+            continue
+        ss, sr = _along_foot(rig, side, shoes)
+        under = (sr < FOOT_REACH) & (np.abs(ss * length - front * length) < HEM_BAND)     # below the front hem
+        if under.any():
+            slope = float(((shoes[under, 2] + HEM_CLEAR - low) / (ss[under] - back)).max())
+            slope = float(np.clip(slope, 0.0, 0.6 * length))
+            out[side] = (low - slope * back, slope)
+    return out
+
+
+def cut_feet(shell, rig, opening, shoes):
     """Remove the statue's feet below the shoes' openings and, over the instep, under the shoes' tops
     (image-to-3D feet are flippers or stumps; trouser hems lie on them); the holes close inside the shoes.
     Loose bits left there go too."""
@@ -454,15 +557,18 @@ def cut_feet(shell, rig, tops, shoes):
 
     bm = bmesh.new()
     bm.from_mesh(shell.data)
-    from mathutils.kdtree import KDTree
 
-    S = np.array([v.co[:] for v in shoes.data.vertices])
-    kd = KDTree(len(S))
-    for i, c in enumerate(S):
-        kd.insert((c[0], c[1], 0.0), i)
-    kd.balance()
     P = np.array([v.co[:] for v in bm.verts])
-    gone = _near_feet(rig, P, tops, (kd, S[:, 2]))
+    planes = foot_planes(rig, P, opening, np.array([v.co[:] for v in shoes.data.vertices]))
+    for side, (z0, slope) in planes.items():
+        a = np.array(rig.data.bones[side + "Foot"].head_local)
+        ab = np.array(rig.data.bones[side + "ToeBase"].tail_local)[:2] - a[:2]
+        P = np.array([v.co[:] for v in bm.verts])
+        s, r = _along_foot(rig, side, P)
+        near = (r < FOOT_REACH) & (np.abs(P[:, 2] - z0 - slope * s) < 0.04)
+        plane_cut(bm, near, (a[0], a[1], z0), (*(-slope * ab / max(ab @ ab, 1e-9)), 1.0))
+    P = np.array([v.co[:] for v in bm.verts])
+    gone = _near_feet(rig, P, planes, lift=-1e-4)
     doomed = [v for v, g in zip(bm.verts, gone, strict=True) if g]
     rim = {e.other_vert(v) for v in doomed for e in v.link_edges} - set(doomed)
     bmesh.ops.delete(bm, geom=doomed, context="VERTS")
@@ -481,8 +587,7 @@ def cut_feet(shell, rig, tops, shoes):
                 if y.index not in seen:
                     seen.add(y.index)
                     stack.append(y)
-        if len(comp) < 2000 and _near_feet(rig, np.array([c.co[:] for c in comp]),
-                                           {k: z + 0.05 for k, z in tops.items()}).all():
+        if len(comp) < 2000 and _near_feet(rig, np.array([c.co[:] for c in comp]), planes, lift=0.05).all():
             loose += comp
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
     fill_holes(bm, rim - set(loose))
@@ -490,21 +595,22 @@ def cut_feet(shell, rig, tops, shoes):
     bm.free()
     shell.data.update()
     print("FEET cut", int(gone.sum()), "statue vertices,", len(loose), "loose")
-    ankle_weights(shell, rig, tops)
+    print("HEMS", {k: (round(z, 3), round(m, 3)) for k, (z, m) in planes.items()})
+    ankle_weights(shell, rig, planes)
 
 
 ANKLE_BLEND = 0.035   # m above the cut over which the statue's leg passes from the foot bone to its own weights
 
 
-def ankle_weights(shell, rig, tops):
+def ankle_weights(shell, rig, planes):
     """The statue's leg end inside a shoe moves with the foot (all Foot at the cut, its own weights
     ANKLE_BLEND higher), so it stays inside the shoe when the foot turns."""
     co = np.empty(len(shell.data.vertices) * 3)
     shell.data.vertices.foreach_get("co", co)
     P = co.reshape(-1, 3)
-    for side, top in tops.items():
-        near = _near_feet(rig, P, {side: top + ANKLE_BLEND})
-        f = 1 - sstep(top, top + ANKLE_BLEND, P[:, 2])
+    for side, (z0, slope) in planes.items():
+        near = _near_feet(rig, P, {side: (z0, slope)}, lift=ANKLE_BLEND)
+        f = 1 - sstep(0.0, ANKLE_BLEND, P[:, 2] - z0 - slope * _along_foot(rig, side, P)[0])
         g = shell.vertex_groups.get(side + "Foot") or shell.vertex_groups.new(name=side + "Foot")
         for i in np.nonzero(near & (f > 1e-3))[0]:
             v = shell.data.vertices[int(i)]
@@ -527,6 +633,9 @@ def cut_torn(o, before):
     bm.from_mesh(o.data)
     bm.edges.ensure_lookup_table()
     faces = {f for i in torn for f in bm.edges[int(i)].link_faces}
+    if len(faces) < TORN_FACES:
+        bm.free()
+        return
     rim = {v for f in faces for v in f.verts}
     bmesh.ops.delete(bm, geom=list(faces), context="FACES")
     loose = [v for v in bm.verts if not v.link_faces]
@@ -666,6 +775,7 @@ def main():
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.mesh.remove_doubles(threshold=1e-6)
         bpy.ops.object.mode_set(mode="OBJECT")
+    matte(shell)
     shell.parent = rig
     n = len(shell.data.vertices)
     co = np.empty(n * 3)
@@ -713,12 +823,12 @@ def main():
     if full:
         repose(rig, [shell], p["apose"], json.load(open(p["axes"])))
         if hands is not None:
-            place_hands(hands[0], rig, hands[1], p["hands"]["texture"])
+            place_hands(hands[0], rig, hands[1], p["hands"]["texture"], shell)
         if feet is not None:                 # soles where the statue's feet stood: the floor stays put
             co = np.empty(len(shell.data.vertices) * 3)
             shell.data.vertices.foreach_get("co", co)
             shoes, opening = make_shoes(rig, feet, p["shoes"], float(co[2::3].min()))
-            cut_feet(shell, rig, {s: z - SHOE_TUCK for s, z in opening.items()}, shoes)
+            cut_feet(shell, rig, opening, shoes)
 
     # the avatar is a bust, but players such as TalkingHead stand the lowest skinned point on the floor:
     # two sub-millimetre triangles on the toes keep that point at the feet (full bodies have real feet)

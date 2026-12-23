@@ -367,3 +367,22 @@ sides that part is hair, so jaws had brown patches and one avatar grey ears. The
 cheeks, jaw and ears are: hidden (or grazing) statue skin there is now compared with the skin well inside the
 face and repainted where it differs (`bare_skin`, `paint_skin`). Where the photo shows the ear, only the ear
 itself and the skin below it count, so sideburns stay.
+
+## Backs, wings and hems
+
+- **Backs are read from the outline.** Hidden points used to take the colour of the nearest visible one, which
+  gave ragged shirt hems and blue stripes along bare arms. The photo is now read row by row just inside the
+  outline of each limb, which gives the materials and the heights where they change (`post/hidden.py`). A
+  hidden point takes its row's material, and borders settle in the nearest crease of the surface, usually the
+  real hem. Hidden hair keeps the photo's hue and gets faint strands. A pattern such as stripes becomes one
+  plain colour at the back.
+- **The "wings" beside the collar were the template's own shoulder tops**, hidden under the statue at rest and
+  out in the open when the shoulders moved. Below the neck joint only the neck is kept (`neck_column`).
+- **Speckles on hems and skirts were UV overlaps**: Smart UV Project had laid up to 4 % of the texels under two
+  surfaces. Overlapping layers now get charts of their own, as do triangles squeezed to a sliver
+  (`blender/charts.py`).
+- **Straight edges.** The arm's rim slides onto the wrist's plane, and the template wrist takes the arm's
+  outline there. Slicing the arm there did not work: the slivers it left made the bone heat solve fail for a
+  whole body, silently, so an empty solve is an error now. Legs are sliced at the shoe, after the weights
+  are made; wide trouser legs get a tilted hem that clears the shoe.
+- Clothes and hair are matt: rim light laid a white sheen over them.

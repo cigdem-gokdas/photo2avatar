@@ -106,48 +106,108 @@ def test_facewarp_moves_features_and_fades():
     assert len(EYE_GROUPS) == 2
 
 
-def test_wrapping_skin_open_collar_vs_arm():
-    from photo2avatar.post.texture import wrapping_skin
-
-    parts = np.zeros((20, 60), np.uint8)
-    alpha = np.zeros((20, 60), np.float32)
-    alpha[:, 10:50] = 1
-    parts[:, 10:50] = 4                       # shirt
-    parts[:, 28:32] = 2                       # open collar: skin with shirt on both sides
-    parts[:, 10:14] = 2                       # an arm at the silhouette's edge
-    w = wrapping_skin(parts, alpha)
-    assert w[5, 11] and not w[5, 30]
-    parts[:, 15:45] = 2                       # a bare midriff: most of the body's width
-    assert wrapping_skin(parts, alpha)[5, 30]
+def photo_of_two_garments():
+    """A figure 40 px wide: blue shirt over grey trousers, the border 10 rows lower on the right outline."""
+    rgba = np.zeros((300, 100, 4), np.float32)
+    rgba[20:280, 30:70, 3] = 1
+    rgba[20:280, 30:70, :3] = [0.3, 0.45, 0.8]
+    rgba[150:280, 30:50, :3] = rgba[160:280, 50:70, :3] = [0.3, 0.3, 0.3]
+    return rgba, np.where(rgba[..., 3] > 0, 4, 0).astype(np.uint8)
 
 
-def test_split_garments_by_hue_not_shade():
-    from photo2avatar.post.texture import CLOTHES, GARMENT_LABEL0, split_garments
+def test_tracks_split_at_arms_and_legs():
+    from photo2avatar.post.hidden import tracks
 
-    n = 2000
-    P = np.c_[np.zeros(n), np.linspace(0, 1, n), np.zeros(n)]
-    lab = np.full(n, CLOTHES)
-    known = np.ones(n, bool)
-    shade = np.where(np.arange(n) < n // 2, 1.0, 0.55)[:, None]
-    one = split_garments(lab, known, np.array([0.3, 0.45, 0.8]) * shade, P)     # one blue shirt, lit and shaded
-    assert len(np.unique(one)) == 1 and one[0] == GARMENT_LABEL0
-    cols = np.where(np.arange(n)[:, None] < n // 2, [0.3, 0.45, 0.8], [0.3, 0.3, 0.32])   # blue top, grey trousers
-    two = split_garments(lab, known, cols, P)
-    assert len(np.unique(two)) == 2 and two[0] != two[-1]
+    m = np.zeros((30, 40), bool)
+    m[0:10, 10:30] = True
+    m[10:30, 10:18] = m[10:30, 22:30] = True
+    ts, ids = tracks(m)
+    assert len(ts) == 3 and len(ts[0].a) == 10 and len(ts[1].a) == 20
+    assert ids[20, 12] != ids[20, 25] and ids[20, 20] == -1
 
 
-def test_part_fill_keeps_parts_apart():
-    import trimesh
+def test_materials_follow_the_outline_and_join_across_the_back():
+    from photo2avatar.post.hidden import read_materials
 
-    from photo2avatar.post.texture import part_fill
+    rgba, parts = photo_of_two_garments()
+    m = read_materials(rgba, parts, rgba[..., 3] > 0.5)
+    assert len(m.colour) == 2 and not m.skin.any()
+    top = m.votes(np.array([[50.0, 60.0]])).argmax()
+    rows = np.arange(120, 200)
+    for x, border in ((31.0, 150), (50.0, 155), (68.0, 160)):
+        v = m.votes(np.c_[np.full(len(rows), x), rows.astype(float)]).argmax(1)
+        assert v[0] == top and v[-1] != top
+        assert (np.diff((v == top).astype(int)) != 0).sum() == 1              # one border, no stray patches
+        assert abs(rows[(v == top)].max() - border) <= 3
 
-    m = trimesh.creation.box(extents=(1, 2, 1)).subdivide().subdivide().subdivide()
-    V = m.vertices
-    top = V[:, 1] > 0
-    known = V[:, 2] > 0.49                                  # the front face is seen
-    labels = np.where(top, 40, 41)
-    colors = np.where(top[:, None], [0.2, 0.3, 0.9], [0.3, 0.3, 0.3])
-    out, lab = part_fill(m, np.where(known[:, None], colors, 0.0), known, labels, np.full((len(V), 3), 0.5))
-    back = V[:, 2] < -0.49
-    assert np.allclose(out[back & (V[:, 1] > 0.3)], [0.2, 0.3, 0.9], atol=0.02)
-    assert np.allclose(out[back & (V[:, 1] < -0.3)], [0.3, 0.3, 0.3], atol=0.02)
+
+def test_materials_ignore_one_sided_light():
+    from photo2avatar.post.hidden import read_materials
+
+    rgba, parts = photo_of_two_garments()
+    rgba[20:280, 30:70, :3] = [0.3, 0.45, 0.8]
+    rgba[180:240, 30:50, :3] = np.array([0.3, 0.45, 0.8]) * 0.4                # one side in deep shadow
+    rgba[40:90, 60:70, :3] = [0.9, 0.93, 1.0]                                  # a rim light on the other
+    assert len(read_materials(rgba, parts, rgba[..., 3] > 0.5).colour) == 1
+
+
+def test_spread_stops_at_a_crease():
+    from photo2avatar.post.hidden import crease_graph, spread
+
+    n = 41                                       # a strip that steps up at x = 0.6 (a hem seen from outside)
+    x = np.linspace(0, 1, n)
+    z = np.where(x < 0.6, 0.0, 0.05)
+    V = np.array([[a, b, c] for b in (0.0, 0.05, 0.1) for a, c in zip(x, z, strict=True)])
+    F = [t for r in range(2) for i in range(n - 1) for k in [r * n + i]
+         for t in ([k, k + 1, k + n], [k + 1, k + n + 1, k + n])]
+    m = trimesh.Trimesh(V, F, process=False)
+    seeds = np.where(V[:, 0] < 0.05, 0, np.where(V[:, 0] > 0.95, 1, -1))
+    lab = spread(crease_graph(m), seeds)
+    assert abs(V[lab == 0, 0].max() - 0.6) < 0.06                               # not halfway, at 0.5
+
+
+def test_strands_vary_round_the_head_only_gently():
+    from photo2avatar.post.hidden import strands
+
+    a = np.linspace(-np.pi, np.pi, 2000)
+    P = np.c_[0.09 * np.sin(a), np.full(2000, 1.6), 0.09 * np.cos(a)]
+    f = strands(P, (0.0, 0.0), 0.1)
+    assert 0.02 < f.std() < 0.15 and abs(f.mean() - 1) < 0.05
+    assert np.allclose(strands(np.array([[0.0, 1.7, 0.0]]), (0.0, 0.0), 0.1), 1.0)
+
+
+def test_photo_weight_sees_the_inside_of_a_layer_poking_through():
+    sheet = trimesh.Trimesh([[-1, -1, 0], [1, -1, 0], [0, 1, 0]], [[0, 2, 1]], process=False)     # faces away
+    rgba = np.ones((400, 400, 4))
+    p = Projection(100.0, 200.0, 200.0)
+    at, n = np.array([[0.0, 0.0, 0.0]]), np.array([[0.0, 0.0, -1.0]])
+    assert photo_weight(sheet, at, n, rgba, p)[0][0] > 0.99
+    front = trimesh.Trimesh([[-1, -1, 0.1], [1, -1, 0.1], [0, 1, 0.1]], [[0, 1, 2]], process=False)
+    assert photo_weight(sheet + front, at, n, rgba, p)[0][0] == 0
+
+
+def test_overlapping_uv_layers_get_their_own_charts():
+    import importlib.util
+    from pathlib import Path
+
+    import photo2avatar
+
+    path = Path(photo2avatar.__file__).parent / "blender" / "charts.py"
+    spec = importlib.util.spec_from_file_location("charts", path)
+    c = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(c)
+    # a strip of 4 quads folded back onto itself: the UVs of quads 0-1 and 2-3 coincide
+    xs = [0, 1, 2, 1, 0]
+    quads = [(i, i + 1) for i in range(4)]
+    vert = np.array([t for i, j in quads for t in ([i, j, i + 5], [j, j + 5, i + 5])])
+    uv_of = np.array([[x, 0.0] for x in xs] + [[x, 1.0] for x in xs], float)
+    chart = c.split_overlaps(uv_of[vert], c.links_of(vert, uv_of[vert]))
+    assert len(np.unique(chart[:4])) == 1 and len(np.unique(chart[4:])) == 1 and chart[0] != chart[4]
+    # a triangle seen edge-on (no width in the UVs) is laid flat, at the others' scale, in a chart of its own
+    xyz = np.concatenate([uv_of[vert], np.zeros((8, 3, 1))], 2)
+    flat = uv_of[vert].copy()
+    flat[7, :, 0] = flat[7, 0, 0]
+    out, own = c.lay_flat(flat, xyz, chart)
+    a, b = out[7, 1] - out[7, 0], out[7, 2] - out[7, 0]
+    assert np.isclose(abs(a[0] * b[1] - a[1] * b[0]) / 2, 0.5) and (own == own[7]).sum() == 1
+    assert np.allclose(out[:7], flat[:7])

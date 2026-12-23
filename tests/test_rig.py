@@ -257,3 +257,11 @@ def test_dive_shell_takes_the_cut_edge_under_the_template():
     far = used[np.abs(V[used, :2]).max(1) > 0.01 + SHELL_DIVE_FADE_M]
     assert np.allclose(out[far], V[far])                         # the rest of the statue is untouched
     assert (out[:, 2] <= 1e-12).all()                            # nothing is pulled forward
+
+
+def test_neck_column_drops_the_shoulder_flaps():
+    from photo2avatar.rig import neck_column
+
+    neck = np.array([0.0, 1.4, 0.0])
+    V = np.array([[0.0, 1.38, 0.05], [0.15, 1.38, -0.03], [0.15, 1.6, 0.0]])     # throat, shoulder, ear height
+    assert neck_column(V, neck).tolist() == [True, False, True]

@@ -6,6 +6,7 @@ Writes out_dir/uv.glb (decimated, with UVs), texpos.npy and texnrm.npy: (tex, te
 coordinates (y up), top row first, NaN where no surface maps.
 """
 
+import importlib.util
 import os
 import sys
 import time
@@ -48,6 +49,32 @@ def bake_vector(obj, img, socket):
     return v
 
 
+def separate_overlaps(me):
+    """Give layers that Smart UV Project flattened onto each other charts of their own (charts.py, next to this
+    file); the packing afterwards finds them a place."""
+    spec = importlib.util.spec_from_file_location("p2a_charts", os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "charts.py"))
+    charts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(charts)
+    n = len(me.polygons)
+    if any(p.loop_total != 3 for p in me.polygons):
+        return
+    vert, uv = np.empty(3 * n, np.int64), np.empty(6 * n, np.float32)
+    me.loops.foreach_get("vertex_index", vert)
+    layer = me.uv_layers.active.data
+    layer.foreach_get("uv", uv)
+    vert, uv = vert.reshape(-1, 3), uv.reshape(-1, 3, 2).astype(float)
+    co = np.empty(3 * len(me.vertices), np.float32)
+    me.vertices.foreach_get("co", co)
+    chart = charts.split_overlaps(uv, charts.links_of(vert, uv))
+    uv, chart = charts.lay_flat(uv, co.reshape(-1, 3).astype(float)[vert], chart)
+    size = np.ptp(uv.reshape(-1, 2), axis=0).max() * 1.01
+    side = int(np.ceil(np.sqrt(chart.max() + 1)))
+    uv += np.c_[chart % side, chart // side][:, None] * size         # apart, or packing takes them as one island
+    layer.foreach_set("uv", uv.reshape(-1).astype(np.float32))
+    print("CHARTS", int(chart.max()) + 1)
+
+
 def main():
     a = sys.argv[sys.argv.index("--") + 1:]
     src, out = a[0], a[1]
@@ -76,6 +103,11 @@ def main():
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, area_weight=0.0, scale_to_bounds=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    separate_overlaps(ob.data)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(rotate=True, margin=0.002, shape_method="CONCAVE")
     bpy.ops.object.mode_set(mode="OBJECT")
     print(f"UV {len(ob.data.uv_layers)} layer(s) ({time.time() - t0:.0f}s)")

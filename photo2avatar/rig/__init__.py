@@ -41,6 +41,7 @@ FACE_LABEL = 3
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
+NECK_R = 0.062           # m from the neck's axis: template below the neck joint further out is shoulder
 SKIN_MIN_SAT = 0.15      # forearm texels that count as skin for the hands' colour
 DEFAULT_IRIS = np.array([0.36, 0.24, 0.17])
 # the mouth's inside and the lashes: file, gain per channel in linear light, size. A viewer has no shadow
@@ -155,6 +156,13 @@ def dive_shell(statue: trimesh.Trimesh, keep: np.ndarray, body: trimesh.Trimesh)
     Vn = Vn[first][inv]
     out.vertices = Vn
     return out
+
+
+def neck_column(V: np.ndarray, neck: np.ndarray) -> np.ndarray:
+    """Template vertices that belong to a head and neck: all above the neck joint, below it only those round its
+    axis. The rest of that slice are the tops of the shoulders, two flaps 15 cm to either side: hidden under
+    the statue in the rest pose, they came out like wings beside the collar as soon as the shoulders moved."""
+    return (V[:, 1] > neck[1]) | (np.hypot(V[:, 0] - neck[0], V[:, 2] - neck[2]) < NECK_R)
 
 
 def hand_skin(rgba: np.ndarray, parts: np.ndarray, pose: dict | None) -> np.ndarray:
@@ -349,6 +357,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     f = fit(tpl, statue, lm, hair_at=hair_at)
     reg = regions(tpl)
     names = list(tpl.data["bones/names"])
+    reg["keep"] &= neck_column(tpl.data["body/verts"], tpl.data["bones/head"][names.index("Neck")])
     skin = bare_skin(statue, f, tpl, reg, prep_dir, post, lm, hair_at)
     if skin is not None:
         paint_skin(statue, *skin)
