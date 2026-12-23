@@ -43,8 +43,9 @@ hareketi. Ayrıntılar İngilizce README'de.
 ## Hareketler
 
 Her avatarın GLB dosyasında kendi animasyonları var, Blender'da o avatarın ölçülerine göre üretilir: herkes
-için `idle` (nefes ve hafif salınım), tam vücutlar için `wave` (sağ el yukarıda, avuç önde, el sallama) ve
-`turn` (küçük adımlarla kendi etrafında bir tur). Bunlar sıradan glTF animasyonları: three.js, model-viewer,
+için `idle` (nefes ve hafif salınım), `nod` (evet, baş sallama) ve `shake` (hayır), tam vücutlar için `wave`
+(sağ el yukarıda, avuç önde, el sallama), `turn` (küçük adımlarla kendi etrafında bir tur) ve `ok` (baş ve işaret
+parmağı halka). Tam vücutlar A-pozunda kurulur; animasyonlar kolları gövdenin yanına indirir. Bunlar sıradan glTF animasyonları: three.js, model-viewer,
 Blender ya da bir oyun motoru doğrudan oynatır. Görüntüleyicideki hareket menüsü bunları TalkingHead içinde,
 onun kendi jestlerinin yanında oynatır.
 

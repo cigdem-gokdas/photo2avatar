@@ -95,7 +95,7 @@ def test_motions_on_the_template():
                          timeout=600).stdout
     line = next(x for x in out.splitlines() if x.startswith("RESULT "))
     r = json.loads(line[7:])
-    assert r["made"] == ["idle", "wave", "turn"]
+    assert r["made"] == ["idle", "nod", "shake", "wave", "turn", "ok"]
     assert r["hand_above_head"] > 0.05                        # the waving hand is up
     assert r["hips_forward_y"] > 0.9                          # halfway through the turn the hips face backwards
     assert r["tracks"]["wave"] == ["Head", "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm",
@@ -103,6 +103,8 @@ def test_motions_on_the_template():
     assert "Head" not in r["tracks"]["turn"]                  # a clip animates only its own bones
     assert r["hands_below_hips"] > 0.03                       # idle lowers the arms (A-pose: above the hips)
     assert r["hands_out"] > 0.12                              # ... beside the body, not into it
+    assert r["ok_tip_gap"] < 0.02 and r["ok_hand_up"] > -0.05   # OK: thumb meets index, hand at shoulder
+    assert r["nod_down"] > 0.15                                # the nod tips the face down
 
 
 def test_sphere_fit():

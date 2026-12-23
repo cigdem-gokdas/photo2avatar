@@ -310,3 +310,12 @@ texels, which brings them from pale to the forearm's colour.
   texture on average, which removes the lighter mask round the nose and mouth.
 - Full bodies: the hidden part of each foot below the top of the visible shoe is shoe, from the shoe's
   own colours (busts skip this: their label 5 is a mug or a bag).
+
+## Motions: nod, shake, OK
+
+Three more clips: `nod` and `shake` for every avatar (head and neck, the neck taking 40 %), and `ok` for full
+bodies. Finger poses differ between rigs, so the OK sign is solved on each rig in Blender: the bend direction
+that moves the index fingertip to the palm side, then a small search over the index bend and two thumb
+angles for the pose that brings thumb and index tips together (about 11 mm between the joint points on the
+template and the test avatars). `solve` gained a "curl" target: a turn about an axis that the parent bone
+carries, for finger joints.

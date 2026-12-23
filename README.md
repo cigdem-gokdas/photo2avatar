@@ -192,8 +192,10 @@ server only hands out the three files it shows.
 ### Motions
 
 Every avatar carries its own animations inside the GLB, made in Blender for that avatar's proportions:
-`idle` (breathing and a slight sway) for all, and `wave` (right hand up, palm forward, three waves) and
-`turn` (a full turn in place on small steps) for full bodies. They are ordinary glTF animations, so three.js
+`idle` (breathing and a slight sway), `nod` (yes) and `shake` (no) for all, and for full bodies `wave` (right
+hand up, palm forward, three waves), `turn` (a full turn in place on small steps, pivoting on the planted foot)
+and `ok` (thumb and index finger in a ring, solved on each hand's own bones). Full bodies are rigged in an
+A-pose; their clips lower the arms to hang beside the body. They are ordinary glTF animations, so three.js
 (`AnimationMixer`), model-viewer, Blender or a game engine play them as they are; only the bones a motion needs
 are animated. The viewer's motion menu plays them in TalkingHead next to its own gestures (hand up, thumbs up,
 shrug, namaste). To play one in your own TalkingHead page, register the clip in its animation cache and call
