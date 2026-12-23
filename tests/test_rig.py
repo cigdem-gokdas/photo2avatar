@@ -162,6 +162,41 @@ def test_mouth_lining_goes_back_behind_the_skin():
     assert (d > 0.0029).all()
 
 
+def test_ear_flap_is_the_thin_part_only():
+    import trimesh
+
+    from photo2avatar.rig import ear_flap
+
+    skull = trimesh.creation.box((0.14, 0.2, 0.18)).subdivide().subdivide().subdivide()
+    ear = trimesh.creation.box((0.03, 0.05, 0.005)).subdivide().subdivide()
+    ear.apply_translation([0.09, 0, 0])
+    m = trimesh.util.concatenate([skull, ear])
+    V, N = np.asarray(m.vertices), np.asarray(m.vertex_normals)
+    got = ear_flap(V, N, m, V[:, 0] > 0.06)
+    assert got[V[:, 0] > 0.08].mean() > 0.9
+    assert not got[(V[:, 0] < 0.071) & (np.abs(V[:, 1]) > 0.04)].any()
+
+
+def test_paint_skin_changes_only_weighted_and_unlike_texels():
+    import trimesh
+    from PIL import Image
+
+    from photo2avatar.rig.texture import paint_skin, statue_texture
+
+    V = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    img = np.full((64, 64, 3), 120, np.uint8)
+    img[:, 32:] = 30                                             # the right half is hair-dark
+    m = trimesh.Trimesh(V, [[0, 1, 2], [0, 2, 3]], process=False)
+    m.visual = trimesh.visual.TextureVisuals(uv=V[:, :2], material=trimesh.visual.material.PBRMaterial(
+        baseColorTexture=Image.fromarray(img)))
+    ref = np.full((4, 3), 125 / 255)
+    paint_skin(m, np.zeros(4), ref)
+    assert np.allclose(statue_texture(m) * 255, img, atol=1)
+    paint_skin(m, np.ones(4), ref)
+    out = statue_texture(m) * 255
+    assert np.allclose(out[:, :30], 120, atol=1) and np.allclose(out[:, 34:], 125, atol=2)
+
+
 def test_tone_texture_scales_in_linear_light(tmp_path):
     from PIL import Image
 

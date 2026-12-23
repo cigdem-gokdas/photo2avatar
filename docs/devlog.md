@@ -359,3 +359,11 @@ sideways with the palm turning up, and in the wave the upper arm rose so high th
 sail. The hand now goes up in front of the body with the elbow by the side (`half_raised`), and the wave keeps
 the upper arm just below the shoulder. The viewer has a white, softer key light: TalkingHead's default is a
 strong blue one from the side, which made hair and clothes look purple.
+
+## Hidden skin that had taken the hair's colour
+
+What the photo does not show is coloured from the nearest part it does show. Beside long hair or cropped
+sides that part is hair, so jaws had brown patches and one avatar grey ears. The fitted template knows where
+cheeks, jaw and ears are: hidden (or grazing) statue skin there is now compared with the skin well inside the
+face and repainted where it differs (`bare_skin`, `paint_skin`). Where the photo shows the ear, only the ear
+itself and the skin below it count, so sideburns stay.

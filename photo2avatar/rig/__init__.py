@@ -15,19 +15,29 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from .. import blender
-from ..post import load_landmarks
+from ..post import BROWS, EAR_L, EAR_R, load_landmarks
 from ..post.texture import save_png, welded
 from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
 from .shoes import SHOE_ASSET, build_shoes, shoe_colour
 from .template import Template, ensure_template
-from .texture import eye_texture_iris, head_texture, iris_rgb, pick_eye_texture, recolour_eye, tone_texture
+from .texture import (
+    eye_texture_iris,
+    head_texture,
+    iris_rgb,
+    paint_skin,
+    pick_eye_texture,
+    recolour_eye,
+    tone_texture,
+)
 
 COVER_M = 0.015          # statue surface this close to the template face is replaced by it
 EYE_COVER_M = 0.006      # ... and this close to an eyeball
-HAIR_LABEL = 1           # prep's part label
+HAIR_LABEL = 1           # prep's part labels
+FACE_LABEL = 3
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
@@ -246,6 +256,85 @@ def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: P
     return target.round(4).tolist()
 
 
+def ear_flap(V: np.ndarray, N: np.ndarray, statue: trimesh.Trimesh, near: np.ndarray) -> np.ndarray:
+    """Of the `near` vertices, those on the ear itself: where the statue is thin, and a little way round."""
+    i = np.nonzero(near)[0]
+    out = np.zeros(len(V), bool)
+    if not len(i):
+        return out
+    o = V[i] - N[i] * 1e-3
+    loc, ray, _ = statue.ray.intersects_location(o, -N[i], multiple_hits=False)
+    thin = i[ray[np.linalg.norm(loc - o[ray], axis=1) < 0.015]]
+    if len(thin):
+        out[i] = cKDTree(V[thin]).query(V[i])[0] < 0.005
+    return out
+
+
+def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: dict, lm: np.ndarray, hair_at):
+    """Take hair colour off hidden skin: (weight, reference colour) per statue vertex, or None.
+
+    What the photo does not show was coloured from the nearest part it does show, which beside long hair or
+    cropped sides is hair: brown patches on the jaw, grey ears. The template knows where the skin is. Hidden
+    vertices on its cheeks, jaw and ears are weighted here; `paint_skin` repaints those that do not look like
+    the visible skin nearby. In front of an ear the photo shows, nothing above it counts (sideburns)."""
+    from PIL import Image
+
+    from ..post.align import Projection
+    from .texture import bilinear, smoothstep, statue_texture
+
+    if hair_at is None or not (np.asarray(Image.open(prep_dir / "parts.png")) == FACE_LABEL).any():
+        return None
+    if not np.isfinite(lm[[EAR_L, EAR_R]]).all() or not np.isfinite(lm[BROWS, 1]).any():
+        return None
+    parts = np.asarray(Image.open(prep_dir / "parts.png"))
+    pr = post["projection"]
+    proj = Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0))
+    H, W = parts.shape
+
+    def label(P, parts=parts):
+        uv = np.round(proj.px(P)).astype(int)
+        return parts[uv[:, 1].clip(0, H - 1), uv[:, 0].clip(0, W - 1)]
+
+    V, N = np.asarray(statue.vertices), np.asarray(statue.vertex_normals)
+    # at a grazing angle the photo's pixel is as much the hair beside the cheek as the cheek: not seen
+    seen = (N[:, 2] > 0.45) & ~statue.ray.intersects_any(V + N * 2e-3, np.tile([0.0, 0.0, 1.0], (len(V), 1)))
+    # the reference is skin well inside the face: its rim already took up some of the hair's colour
+    face = parts == FACE_LABEL
+    inner = ndimage.distance_transform_edt(np.pad(face, 1))[1:-1, 1:-1] > 0.08 * np.ptp(np.nonzero(face.any(0))[0])
+    ref = seen & label(V, inner)
+    if ref.sum() < 50:
+        return None
+    X, T = f.verts["body"], tpl.data["body/tris"]
+    head = trimesh.Trimesh(X, T[reg["keep"][T].all(1)], process=False)
+    c, d, t = trimesh.proximity.closest_point(head, V)
+    near = smoothstep(0.018, 0.01, d)
+    w = smoothstep(0.012, 0.005, d) * (np.einsum("ij,ij->i", N, head.face_normals[t]) > 0.2)
+    ears, cx = lm[[EAR_L, EAR_R]], float(lm[[EAR_L, EAR_R], 0].mean())
+    brow = float(np.nanmean(lm[BROWS, 1]))
+    for ear in ears:
+        side = np.sign(ear[0] - cx)
+        mine = (V[:, 0] - cx) * side >= 0
+        out = ear + np.array([[side * x, y, 0.0] for x in (0.004, 0.007, 0.01) for y in (-0.005, 0.0, 0.005)])
+        if (label(out) == HAIR_LABEL).mean() < 0.5:             # no hair beside the face: the ear shows
+            on_ear = ((V[:, 0] - ear[0]) * side > 0.002) & (V[:, 1] < ear[1] + 0.045)
+            on_ear &= mine & (V[:, 1] > ear[1] - 0.03) & (np.abs(V[:, 2] - ear[2] + 0.025) < 0.045)
+            on_ear = ear_flap(V, N, statue, on_ear)
+            w[on_ear] = near[on_ear]                            # its folds face every way
+            ok = (V[:, 1] < ear[1]) | on_ear
+        else:
+            ok = V[:, 1] < brow
+            on_ear = np.zeros(len(V), bool)
+        w[mine & ~(ok & (V[:, 2] > ear[2] - np.where(on_ear, 0.062, 0.035)))] = 0
+    w *= (V[:, 1] > lm[CHIN, 1] - 0.05) & ~seen
+    if not (w > 0).any():
+        return None
+    tex = statue_texture(statue)
+    uv = np.asarray(statue.visual.uv)
+    col = bilinear(tex, np.c_[uv[:, 0] * tex.shape[1], (1 - uv[:, 1]) * tex.shape[0]])
+    _, j = cKDTree(V[ref]).query(V, k=min(60, int(ref.sum())))
+    return w, np.median(col[ref][j], 1)
+
+
 def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path, tex: int = 2048) -> dict:
     t0 = time.time()
     statue_dir, prep_dir, out = Path(statue_dir), Path(prep_dir), Path(out_dir)
@@ -260,6 +349,9 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     f = fit(tpl, statue, lm, hair_at=hair_at)
     reg = regions(tpl)
     names = list(tpl.data["bones/names"])
+    skin = bare_skin(statue, f, tpl, reg, prep_dir, post, lm, hair_at)
+    if skin is not None:
+        paint_skin(statue, *skin)
 
     # full-body photos: limbs on the photo's joints (assemble.py turns them to the A-pose)
     face = json.loads((prep_dir / "face.json").read_text())

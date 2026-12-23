@@ -48,6 +48,27 @@ def statue_texture(statue: trimesh.Trimesh) -> np.ndarray:
     return np.asarray(img.convert("RGB"), np.float32) / 255
 
 
+def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol=(0.15, 0.4)) -> None:
+    """Repaint the statue's texture (in place) with `ref` where `weight` (both per vertex) is set and the colour
+    there is not the reference's: `tol` is the difference, in natural log, where that starts and is full."""
+    img = statue_texture(statue)
+    size = img.shape[0]
+    F = np.asarray(statue.faces)
+    use = np.nonzero(weight[F].max(1) > 0)[0]
+    tid, bary = rasterize(np.asarray(statue.visual.uv)[F[use]], size)
+    iy, ix = np.nonzero(tid >= 0)
+    t, b = F[use][tid[iy, ix]], bary[iy, ix].astype(float)
+    w = np.einsum("ij,ij->i", b, weight[t])
+    r = np.einsum("ij,ijk->ik", b, ref[t])
+    c = img[iy, ix].astype(float)
+    off = np.abs(np.log((c + 0.02) / (r + 0.02))).max(1)
+    a = (w * smoothstep(*tol, off))[:, None]
+    img = img.copy()
+    img[iy, ix] = c * (1 - a) + r * a
+    out = Image.fromarray((img.clip(0, 1) * 255 + 0.5).astype(np.uint8))
+    statue.visual.material.baseColorTexture = out
+
+
 def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: trimesh.Trimesh,
                  mouth: np.ndarray, eyes: np.ndarray | None = None, eye_ring: np.ndarray | None = None,
                  side: np.ndarray | None = None, size: int = 2048, photo=None, photo_map=None,
