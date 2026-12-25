@@ -38,7 +38,7 @@ from .texture import (
 COVER_M = 0.015          # statue surface this close to the template face is replaced by it
 EYE_COVER_M = 0.006      # ... and this close to an eyeball
 HAIR_LABEL = 1           # prep's part labels
-FACE_LABEL = 3
+BODY_SKIN, FACE_LABEL = 2, 3
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
 SKIN_LAY_M = 0.02         # ... and beside it bare skin is laid onto the template over this distance
@@ -364,6 +364,24 @@ def ear_flap(V: np.ndarray, N: np.ndarray, statue: trimesh.Trimesh, near: np.nda
     return out
 
 
+def even(V: np.ndarray, w: np.ndarray, reach: float = 0.007) -> np.ndarray:
+    """Vertex weights (0-1) with an even border: set vertex by vertex, it ran in a zigzag of triangles, and hair ended
+    on the cheek in a row of spikes."""
+    if not (w > 0).any():
+        return np.zeros(len(V))
+    near = cKDTree(V[w > 0]).query(V, distance_upper_bound=2.5 * reach)[0]
+    i = np.nonzero(np.isfinite(near))[0]
+    P, at = np.unique(V[i].round(6), axis=0, return_inverse=True)       # seams count once
+    x = np.zeros(len(P))
+    np.maximum.at(x, at.ravel(), w[i])
+    far, j = cKDTree(P).query(P, k=min(250, len(P)), distance_upper_bound=2.5 * reach)
+    k = np.where(np.isfinite(far), np.exp(-0.5 * (np.where(np.isfinite(far), far, 0) / reach) ** 2), 0)
+    mean = (k * np.r_[x, 0.0][j]).sum(1) / k.sum(1)
+    out = np.zeros(len(V))
+    out[i] = sstep(0.3, 0.7, mean)[at.ravel()]
+    return out
+
+
 def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: dict, lm: np.ndarray, hair_at):
     """Take hair colour off hidden skin: (weight, reference colour) per statue vertex, or None.
 
@@ -437,8 +455,11 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     like = np.abs(np.log((col + 0.02) / (tone + 0.02))).max(1) < 0.3
     # the skin right beside a spot, hidden or not, says best what colour it has: no patch with an edge of its own
     good = ref | ((np.abs(np.log((col + 0.02) / (tone + 0.02))).max(1) < 0.12) & (w > 0))
-    _, j = cKDTree(V[good]).query(V, k=min(40, int(good.sum())))
-    tone = col[good][j].mean(1)
+    # and the neck in view: painted in the face's pink alone, the chin's underside ended in a step of colour there
+    good |= seen & (label(V) == BODY_SKIN) & (V[:, 1] < lm[CHIN, 1]) & (V[:, 1] > lm[CHIN, 1] - 0.1)
+    far, j = cKDTree(V[good]).query(V, k=min(200, int(good.sum())))
+    near = 1 / (far + 0.004) ** 2
+    tone = np.einsum("ij,ijk->ik", near, col[good][j]) / near.sum(1, keepdims=True)
     _, at = np.unique(V.round(6), axis=0, return_inverse=True)
     at = at.ravel()
     e = at[statue.edges_unique]
@@ -455,7 +476,7 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     whole = ring(wide, np.maximum)                      # and gaps up to six points wide are closed
     for _ in range(3):
         whole = ring(whole, np.minimum)
-    return np.where(like, np.maximum(w, wide[at]), np.maximum(w, whole[at])), tone
+    return even(V, np.where(like, np.maximum(w, wide[at]), np.maximum(w, whole[at]))), tone
 
 
 def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path, tex: int = 2048) -> dict:

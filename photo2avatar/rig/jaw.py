@@ -16,6 +16,7 @@ from .texture import rasterize
 ABOVE_CHIN = 0.035           # m over the chin from which the jaw's underside belongs to the zone (template)
 BEARD = 0.45                 # natural log by which a chin is darker than the neck when it has a beard
 END = 0.009                  # m before the template's end on the neck where the statue takes over
+FLUSH = 0.03                 # m from the end over which it comes to lie right on the neck
 END_DIVE = 0.003             # m the end goes in under the statue
 REACH = 0.016                # m between the two surfaces at most
 STIFF = 3.0                  # evenness of the move against closeness to the statue
@@ -139,6 +140,12 @@ def settle(X: np.ndarray, T: np.ndarray, zone: np.ndarray, reg: dict, statue: tr
     d[~zone] = 0
     out = X + d
     end = to_end(out, T, keep, zone)
+    # flush with the neck towards its end, or it stood there like a collar
+    i = np.nonzero(keep & zone & (end < FLUSH))[0]
+    if len(i):
+        there, away, tri = trimesh.proximity.closest_point(statue, out[i])
+        w = (1 - np.clip(end[i] / FLUSH, 0, 1)) * (away < REACH) * ((N[i] * statue.face_normals[tri]).sum(1) > 0.3)
+        out[i] += np.minimum(1, 2 * w)[:, None] * (there - out[i])
     down = END_DIVE * (1 - np.clip(end / (0.6 * END), 0, 1))
     out[zone] -= (down[:, None] * N)[zone]
     # measured on the statue itself: where the skins were apart, the end stood off the neck like a lip

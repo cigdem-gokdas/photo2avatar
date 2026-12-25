@@ -188,7 +188,8 @@ def test_paint_skin_changes_only_weighted_and_unlike_texels():
     assert np.allclose(statue_texture(m) * 255, img, atol=1)
     paint_skin(m, np.ones(4), ref)
     out = statue_texture(m) * 255
-    assert np.allclose(out[:, :30], 120, atol=1) and np.allclose(out[:, 34:], 125, atol=2)
+    # the skin right beside the hair is painted too: its blurred fringe
+    assert np.allclose(out[:, :27], 120, atol=1) and np.allclose(out[:, 34:], 125, atol=2)
 
 
 def test_tone_texture_scales_in_linear_light(tmp_path):

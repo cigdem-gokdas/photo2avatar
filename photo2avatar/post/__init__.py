@@ -23,6 +23,7 @@ from .align import HUMAN, PERSONAL, FaceWarp, fit_projection, landmarks_3d, matc
 from .clean import clean
 from .light import face_gain, relit
 from .texture import make_texture, mask_hands, save_png
+from .wisps import lay_strands
 
 BROWS = [105, 334, 66, 296]          # MediaPipe face mesh: upper brow points
 MOUTH_TOP = 0                        # upper lip, middle: the nape lies about this high
@@ -114,14 +115,17 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         c.mesh.export(work / "clean.glb")
         photo_map, lm = proj, landmarks_3d(c.mesh, lm_px, proj)      # the statue's face is the photo's now
 
-    blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
-    low = trimesh.load(work / "uv.glb", force="mesh", process=False)
     brow_y = float(np.nanmean(lm[BROWS, 1])) if np.isfinite(lm[BROWS, 1]).any() else None
     back_of_head = None
     if np.isfinite(lm[[MOUTH_TOP, EAR_L, EAR_R]]).all():
         ears = lm[[EAR_L, EAR_R]]
         back_of_head = (float(lm[MOUTH_TOP, 1]), float(ears[:, 2].min()), float(ears[:, 0].mean()),
                         float(abs(ears[0, 0] - ears[1, 0])) * 0.5 * HEAD_WIDTH)
+    c.mesh, strands = lay_strands(c.mesh, parts, proj)
+    if strands:
+        c.mesh.export(work / "clean.glb")
+    blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
+    low = trimesh.load(work / "uv.glb", force="mesh", process=False)
     tex_rgba = mask_hands(rgba, face_meta["pose"]) if full and not keep and face_meta.get("pose") else rgba
     albedo, stats = make_texture(low, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
                                  tex_rgba, photo_map, parts=parts, hair_above_y=brow_y,
@@ -142,7 +146,7 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         "height_m": round(float(low.bounds[1, 1] - low.bounds[0, 1]), 3), "scale": c.k,
         "translation": c.t.tolist(), "removed_components": c.removed_components,
         "projection": proj.to_dict(), **stats, "warnings": warnings,
-        "crown_filled_m": round(crown, 4),
+        "crown_filled_m": round(crown, 4), "strands_laid": strands,
         "split": [] if limbs is None else [*limbs.arms, *(["legs"] if limbs.legs is not None else [])],
         "face_shift_px": None if geo is None else {"median": round(float(np.median(warp.shift)), 1),
                                                    "max": round(float(warp.shift.max()), 1)},

@@ -18,6 +18,8 @@ First usable version.
 - The rig step needs 2 GB of memory instead of 7 for a full body.
 - Shoes stay whole in full-body photos; their tips used to be cut off with the background.
 - One clean surface under the jaw and down the neck, where statue and face template used to cross.
+- Smooth throats, even hair borders on the cheek, loose strands laid back, long hair on the back in its own colour, and
+  the weave of a garment on the sides the photo does not show.
 - `--pose auto|keep|free`: a full body whose arms or legs touch something keeps the photo's pose, or is cut free on
   request. `--light` for photos taken in the shade.
 - Our own skeleton and skin weights, ten motions inside the GLB, and our own web player (`photo2avatar/player`) with

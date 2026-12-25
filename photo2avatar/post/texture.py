@@ -19,6 +19,8 @@ from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 from . import hidden
+from .cloth import Cloth
+from .wisps import hanging
 
 FACING = (0.2, 0.5)        # n·view: below the first no photo colour, above the second full photo colour
 SOURCE_FACING = 0.35         # fill sources must face the camera more: grazing samples carry background
@@ -333,6 +335,7 @@ ARM_EDGE = 0.015             # share of the body's height beside an arm where it
 SKIRT_TOP = 0.05             # m above the hips up to which a skirt's hidden side is taken to be cloth
 HAND_REACH = 2.4             # the pose's "index" point sits near the knuckles: fingertips are this much further
 ARM_RADIUS = 0.055           # m round an arm's bones that is not the skirt beside it
+LONG_HAIR = 0.06             # m below the nape that hair is seen: it may hang down the back
 HAIR_ENDS = 0.03             # m below the lowest hair in view where the hair down a hidden back ends
 
 
@@ -423,6 +426,8 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
         if own_hands and hair_seen.sum() > 50:        # or it runs on down a back that no seed says is cloth
             ends = float(np.percentile(V[hair_seen, 1], 1)) - HAIR_ENDS
             seeds[(seeds < 0) & (V[:, 1] < ends)] = 1
+            if back_of_head is not None and nape_y < back_of_head[0] - LONG_HAIR:
+                seeds[~known & hanging(V, nape_y + 0.01, cx, half_w)] = 0       # its ends were painted as cloth
     is_hair = hidden.spread(graph, seeds) == 0 if (seeds == 0).any() else np.zeros(n, bool)
     # everything else: seen points by their colour, points facing away by their row, the rest (and what lies
     # near a border) by the nearest of these along the surface
@@ -573,6 +578,7 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
     s = np.einsum("nk,nkg->ng", fb, share[fv]).clip(0, 1) ** BORDER_SHARPNESS
     s /= s.sum(1, keepdims=True) + 1e-12
     fill = np.zeros((len(P), 3))
+    cloth = None if mats is None else Cloth(rgba, parts, mats.height, full=pose is not None)
     for g in range(share.shape[1]):
         on = np.nonzero(s[:, g] > 1e-3)[0]
         c = np.einsum("nk,nkc->nc", fb[on], colours[g][fv[on]])
@@ -582,6 +588,8 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
             c = c * hidden.strands(P[on], axis, hidden.hair_contrast(rgba[..., :3], hair))[:, None]
         if g - 1 in stripes and g > 0:
             c = (c + stripes[g - 1].at(P[on], N[on], weld, proj, mats, vc, known & (share.argmax(1) == g))).clip(0, 1)
+        elif cloth is not None and g > 0 and not mats.skin[g - 1]:
+            c = c * cloth.at(P[on], N[on], proj, mats.colour[g - 1])[:, None]
         fill[on] += s[on, g, None] * c
     tw = tw * (1 - is_glare(tc, fill, N[:, 2]))
     if cheeks.any():

@@ -486,3 +486,8 @@ code for them was written new, from what an avatar has to do, not from that proj
 - **Everybody lost their toes.** The part labels call shoes "accessories", like cups and bags, and accessories were
   kept only around the head. A pale pair on a white floor vanished completely; darker ones merely lost their tips, in
   every full-body example, and nobody had noticed. What the legs end in is kept now (`prep/mask.py`).
+- **Lines on the throat.** Rendering colour, light and shape apart showed three causes: the photo's own compression
+  blotches and cords, lit a second time; the template's throat, painted in the face's pink and ending in a step; and
+  the end of that throat standing off like a collar. Each has its own remedy (`calm_neck`, `bare_skin`, `settle`).
+- **Twigs.** The generated shape turns a loose strand into a stick. What is thinner than a lock is laid back onto the
+  hair (`post/wisps.py`), and hair hanging down the back, once painted as shirt, is found by standing out from it.

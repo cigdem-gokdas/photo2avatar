@@ -49,6 +49,9 @@ def statue_texture(statue: trimesh.Trimesh) -> np.ndarray:
     return np.asarray(img.convert("RGB"), np.float32) / 255
 
 
+FRINGE = 0.003                # of the texture's width
+
+
 def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol=(0.05, 0.18)) -> None:
     """Repaint the statue's texture (in place) with `ref` where `weight` (both per vertex) is set and the colour
     there is not the reference's: `tol` is the difference, in natural log, where that starts and is full."""
@@ -63,7 +66,12 @@ def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol
     r = np.einsum("ij,ijk->ik", b, ref[t])
     c = img[iy, ix].astype(float)
     off = np.abs(np.log((c + 0.02) / (r + 0.02))).max(1)
-    a = (w * smoothstep(*tol, off))[:, None]
+    # and its blurred fringe, too faint to count by itself: left alone it drew a thin line along the cheek
+    was = np.zeros((size, size), np.float32)
+    was[iy, ix] = smoothstep(*tol, off)
+    reach = 2 * max(2, round(FRINGE * size)) + 1
+    was = ndimage.uniform_filter(ndimage.maximum_filter(was, reach), max(3, reach // 2))
+    a = (w * np.maximum(smoothstep(*tol, off), was[iy, ix]))[:, None]
     img = img.copy()
     img[iy, ix] = c * (1 - a) + r * a
     # the texels just outside an island still held the old colour: a dark dashed line along its seam

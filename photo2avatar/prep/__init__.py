@@ -92,6 +92,7 @@ SKIN_BLUE, SKIN_RED = 0.72, (1.3, 1.6)               # blue and red against gree
 SKIN_LABELS = (2, 3)                                 # body skin, face
 HAIR_LABEL = 1
 CAST_STRENGTH = 0.9
+NECK_DETAIL = 0.35                                   # share of the neck's fine shading that is kept
 
 
 def _linear(img: Image.Image) -> np.ndarray:
@@ -157,6 +158,34 @@ def uncast(img: Image.Image, gain: np.ndarray | None) -> Image.Image:
     return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
 
 
+def calm_neck(img: Image.Image, labels: np.ndarray, landmarks: np.ndarray) -> Image.Image:
+    """The neck's skin without the blotches a compressed photo has and with softer cords and folds: lit again on the
+    avatar, these read as lines drawn on it. What stands out clearly (a necklace) stays."""
+    from scipy import ndimage
+
+    x, y = landmarks[:468, 0], landmarks[:468, 1]
+    w, h = float(np.ptp(x)), float(np.ptp(y))
+    yy, xx = np.indices(labels.shape)
+    skin = ((labels == SKIN_LABELS[0]) & (yy > y.max() - 0.15 * h) & (yy < y.max() + 1.1 * h)
+            & (np.abs(xx - x.mean()) < 1.6 * w))
+    if skin.sum() < 50:
+        return img.copy()
+    a = np.asarray(img.convert("RGB"), np.float32) / 255
+    light = a @ np.array([0.299, 0.587, 0.114], np.float32)
+    inner = ndimage.binary_erosion(skin, iterations=max(1, round(0.015 * w))).astype(np.float32)
+
+    def blur(v, s):
+        return ndimage.gaussian_filter(v * inner, s) / (ndimage.gaussian_filter(inner, s) + 1e-4)
+
+    base = blur(light, 0.07 * w)
+    detail = light - base
+    clear = ndimage.gaussian_filter(np.clip((np.abs(detail) - 0.12) / 0.08, 0, 1), 0.01 * w)
+    tint = np.stack([blur(a[..., c] - light, 0.12 * w) for c in range(3)], -1)
+    calm = (base + NECK_DETAIL * detail)[..., None] + tint
+    k = (ndimage.gaussian_filter(inner, 0.012 * w) * inner * (1 - clear.clip(0, 1)))[..., None]
+    return Image.fromarray(((a * (1 - k) + calm * k).clip(0, 1) * 255 + 0.5).astype(np.uint8))
+
+
 def face_light(img: Image.Image, landmarks: np.ndarray) -> float:
     """Linear brightness of the skin on forehead, cheeks and nose."""
     at = landmarks[SKIN_POINTS, :2].round().astype(int)
@@ -218,9 +247,6 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     rgb = _warp(relight(uncast(img, cast), light), M, out_size, Image.BICUBIC)
     a = _warp(Image.fromarray(m.alpha, "F"), M, out_size, Image.BILINEAR)
     a8 = Image.fromarray((np.asarray(a).clip(0, 1) * 255 + 0.5).astype(np.uint8), "L")
-    person = rgb.copy()
-    person.putalpha(a8)
-    person.save(out / "person.png")
     lab = _warp(Image.fromarray(labels), M, out_size, Image.NEAREST)
     # framing: a bust is ~3 face heights tall, a standing person ~7.5
     face_h = float(np.ptp(face.landmarks[FACE_OVAL, 1]))
@@ -228,6 +254,9 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     lab = settle_hairline(np.asarray(rgb), lab, face_h * math.sqrt(abs(np.linalg.det(M[:2, :2]))))
     lab = Image.fromarray(lab, "L")
     lab.save(out / "parts.png")
+    person = calm_neck(rgb, np.asarray(lab), geometry.apply(M, face.landmarks))
+    person.putalpha(a8)
+    person.save(out / "person.png")
 
     framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
 
