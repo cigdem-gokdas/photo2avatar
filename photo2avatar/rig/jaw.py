@@ -141,6 +141,14 @@ def settle(X: np.ndarray, T: np.ndarray, zone: np.ndarray, reg: dict, statue: tr
     end = to_end(out, T, keep, zone)
     down = END_DIVE * (1 - np.clip(end / (0.6 * END), 0, 1))
     out[zone] -= (down[:, None] * N)[zone]
+    # measured on the statue itself: where the skins were apart, the end stood off the neck like a lip
+    i = np.nonzero(keep & zone & (down > 0))[0]
+    if len(i):
+        there, away, tri = trimesh.proximity.closest_point(statue, out[i])
+        up = statue.face_normals[tri]
+        facing = (away < REACH) & ((N[i] * up).sum(1) > 0.3)       # not the inside of a neck with walls
+        off = ((out[i] - there) * up).sum(1) + down[i]
+        out[i] -= (np.where(facing, off.clip(0), 0) * (down[i] / END_DIVE))[:, None] * up
     beside = ~zone[at] & (((X[at] - c) * n).sum(1) > -TUCK) & (dist < 0.05)
     i = at[beside]
     if len(i):                                        # not where face and jaw end: there the statue goes under them

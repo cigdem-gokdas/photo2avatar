@@ -64,3 +64,37 @@ def test_forehead_labelled_hair_goes_back_to_the_face():
     assert (out[62:75, 65:135] == 3).all() and (out[20:58, 60:140] == 1).all()
     rgb[20:60, 60:140] = [215, 190, 165]                          # blond hair close to the skin's colour: no guess
     assert (settle_hairline(rgb, labels, 120) == labels).all()
+
+
+def standing():
+    labels = np.zeros((600, 200), np.uint8)
+    labels[20:60, 80:120] = 3
+    labels[60:540, 70:130] = 4
+    labels[540:570, 70:130] = 5                 # pale shoes, labelled as accessories
+    labels[300:360, 131:170] = 5                # a bag at the hip
+    labels[540:570, 170:195] = 5                # and one on the floor beside
+    return (labels > 0).astype(np.float32), labels
+
+
+def test_shoes_stay_and_bags_go():
+    alpha, labels = standing()
+    r = isolate_person(alpha, labels, (80, 20, 120, 60), margin_px=3)
+    assert r.alpha[565, 100] == 1
+    assert r.alpha[330, 160] == 0 and r.alpha[555, 185] == 0
+
+
+def test_a_cup_below_a_bust_is_no_shoe():
+    alpha, labels = standing()
+    r = isolate_person(alpha[450:], np.where(labels == 4, 4, labels)[450:], (80, 0, 120, 60), margin_px=3)
+    assert r.alpha[-32, 100] == 0
+
+
+def test_a_wide_brim_stays_whole():
+    labels = np.zeros((300, 400), np.uint8)
+    labels[80:160, 170:230] = 3
+    labels[160:300, 120:280] = 4
+    labels[30:90, 40:360] = 5                    # a hat much wider than the face
+    labels[200:240, 285:330] = 5                 # something held beside the body
+    r = isolate_person((labels > 0).astype(np.float32), labels, (170, 70, 230, 160), margin_px=3)
+    assert r.alpha[60, 45] == 1 and r.alpha[60, 355] == 1
+    assert r.alpha[220, 320] == 0

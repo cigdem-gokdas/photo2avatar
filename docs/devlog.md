@@ -483,3 +483,6 @@ code for them was written new, from what an avatar has to do, not from that proj
   brought to its usual hue place by place, and the rest only loses its excess of blue (`prep.colour_cast`).
 - **Seven gigabytes for a neck.** Looking for the nearest point of the head from the feet makes most of its triangles
   candidates for each vertex. Only vertices near the head are asked now, in portions: 2 GB at the peak.
+- **Everybody lost their toes.** The part labels call shoes "accessories", like cups and bags, and accessories were
+  kept only around the head. A pale pair on a white floor vanished completely; darker ones merely lost their tips, in
+  every full-body example, and nobody had noticed. What the legs end in is kept now (`prep/mask.py`).

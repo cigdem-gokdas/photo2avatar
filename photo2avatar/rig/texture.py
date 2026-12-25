@@ -254,6 +254,8 @@ def recolour_eye(src, iris: np.ndarray, dst, hue: float = IRIS_PHOTO_HUE) -> np.
     # brightness the photo's
     c = np.asarray(iris, np.float32) + 1e-3
     own = np.median(img[m > 0.9], 0) + 1e-3
+    if own[1] > own[0]:                             # a green or blue pattern under eyes the photo shows reddish
+        hue = max(hue, min(hue + 2 * max(float(c[0] / c[1]) - 1, 0), 0.9))
     chroma = hue * c / c.sum() + (1 - hue) * own / own.sum()
     target = np.clip(chroma * IRIS_DARKEN * float(c @ Y) / float(chroma @ Y), 0.02, 1)
     new = np.clip(rel[..., None] * target, 0, 1)

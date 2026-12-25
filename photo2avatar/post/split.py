@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import trimesh
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..blender.limbs import GAP, Divide, Tube, frames
 
@@ -26,7 +28,6 @@ LOOSE = 3.2                  # a sleeve up to this many times as wide as usual i
 ARM_JOINED = 0.42            # share of the upper arm that stays part of the shoulder
 HAND_LENGTH = 0.78           # of the forearm
 MIN_FREE = 0.3               # a limb free in fewer directions than this is inside the cloth: nothing to follow
-HAND_TOUCHING = 0.6
 TOUCHING = 0.06              # share of directions blocked, over the free part, that counts as a contact
 LEG_JOINED = 0.22            # share of the thigh below the hip joints that is never cut
 SHEET_HALF = 0.15            # m to each side of the legs' middle
@@ -313,6 +314,34 @@ def hem_height(parts: np.ndarray, proj, J: dict) -> float | None:
     return float(min(ends))
 
 
+def hand_grown_on(mesh: trimesh.Trimesh, J: dict, side: str) -> bool:
+    """Whether the hand is one piece with a hip or a skirt: with a slice of the wrist taken out, a free hand comes off
+    the body. (How far its rays get says little: a half closed hand blocks its own.)"""
+    el, wr, ix = J[f"{side}_elbow"], J[f"{side}_wrist"], J.get(f"{side}_index")
+    fore = (wr - el) / max(np.linalg.norm(wr - el), 1e-6)
+    d = ix - wr if ix is not None and np.linalg.norm(ix - wr) > 0.02 else fore
+    d = d / np.linalg.norm(d)
+    m = trimesh.Trimesh(np.asarray(mesh.vertices).round(6), mesh.faces, process=True)     # UV seams closed
+    V, E = np.asarray(m.vertices), m.edges_unique
+
+    def along(P, axis):
+        t = P @ axis
+        return t, np.linalg.norm(P - t[:, None] * axis, axis=1)
+
+    t, r = along(V - wr, d)
+    palm = (t > 0.03) & (t < 0.09) & (r < 0.045)
+    t, r = along(V - wr, fore)
+    for at in (0.0, -0.015, -0.03):                    # the joint is not exact: one clean cut is enough
+        gone = (np.abs(t - at) < 0.012) & (r < 0.055)
+        e = E[~gone[E].any(1)]
+        n, piece = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(V),) * 2), False)
+        body = np.bincount(piece[~gone]).argmax()
+        hand = palm & ~gone
+        if not hand.any() or (piece[hand] == body).mean() < 0.5:
+            return False
+    return True
+
+
 def split_limbs(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], hem: float | None = None) -> Split:
     """Cut touching limbs free. `J`: the joints in the mesh's frame (rig.body.joints_3d)."""
 
@@ -327,9 +356,7 @@ def split_limbs(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], hem: float | No
                       + np.linalg.norm(J[f"{side}_wrist"] - J[f"{side}_elbow"]))
         below = (tube.s > tube.start + 0.04) & (tube.s < wrist - 0.02)
         blocked = 1 - float(free[below].mean())
-        # a hand is no tube: a free one, half closed, already reads as partly blocked
-        hand = (tube.s >= wrist - 0.02) & (tube.s < wrist + 0.05)
-        if blocked < TOUCHING and 1 - float(free[hand].mean()) < HAND_TOUCHING:
+        if blocked < TOUCHING and not hand_grown_on(mesh, J, side):
             continue
         if 1 - blocked < MIN_FREE:
             out.warnings.append(f"the {side} arm is hidden in the clothes: it cannot be freed from them")

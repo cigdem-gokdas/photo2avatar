@@ -228,6 +228,17 @@ def test_recolour_eye_keeps_pattern_takes_colour(tmp_path):
     assert lum.std() > 0.02                                                              # the pattern kept
 
 
+def test_a_green_pattern_does_not_turn_brown_eyes_green(tmp_path):
+    from PIL import Image
+
+    from photo2avatar.rig.texture import recolour_eye
+
+    Image.fromarray(np.full((128, 128, 3), (70, 130, 80), np.uint8)).save(tmp_path / "eye.png")
+    brown = recolour_eye(tmp_path / "eye.png", np.array([0.38, 0.26, 0.2]), tmp_path / "a.png")
+    green = recolour_eye(tmp_path / "eye.png", np.array([0.3, 0.33, 0.25]), tmp_path / "b.png")
+    assert brown[0] > brown[1] and green[1] > green[0]
+
+
 def test_dive_shell_takes_the_cut_edge_under_the_template():
     import trimesh
 

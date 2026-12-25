@@ -16,6 +16,7 @@ First usable version.
   relief; builds use it when it is set up (`--head auto|gnm|template`).
 - Coloured stage or neon light is taken off a photo when the face shows it.
 - The rig step needs 2 GB of memory instead of 7 for a full body.
+- Shoes stay whole in full-body photos; their tips used to be cut off with the background.
 - One clean surface under the jaw and down the neck, where statue and face template used to cross.
 - `--pose auto|keep|free`: a full body whose arms or legs touch something keeps the photo's pose, or is cut free on
   request. `--light` for photos taken in the shade.

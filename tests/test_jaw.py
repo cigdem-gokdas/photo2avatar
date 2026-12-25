@@ -33,6 +33,15 @@ def test_the_neck_lies_on_the_statue_and_ends_under_it():
     assert np.abs(np.diff(r.reshape(31, -1), axis=0)).max() < 0.004
 
 
+def test_an_end_that_stands_off_the_statue_is_taken_in():
+    """Nothing to lay the zone on (hair hangs over it): the end still has to go under, or it shows as a dark lip."""
+    V, F, row = tube()
+    zone = row < 20
+    statue = trimesh.Trimesh(*tube(r=0.046)[:2], process=False)
+    out = settle(V, F, zone, masks(len(V), zone), statue, lambda P: np.ones(len(P), bool))
+    assert np.hypot(out[row == 0, 0], out[row == 0, 2]).max() < 0.046 - 0.5 * END_DIVE
+
+
 def test_distance_to_the_open_end():
     V, F, row = tube()
     zone = row < 20

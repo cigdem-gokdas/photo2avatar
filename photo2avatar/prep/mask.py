@@ -11,6 +11,9 @@ HAIR, ACCESSORIES = 1, 5
 HAIR_HUE = 0.04              # an "accessory" on the hair is hair up to this difference in r, g, b shares ...
 HAIR_LIGHT = 2.5             # ... and this ratio in brightness (the top of the head is lit, the sides are not)
 
+STANDING_FACES = 5           # a person taller than this many face heights is seen down to the legs
+SHOE_ZONE = 0.08             # shoes: this share of the height above and below where the legs end
+
 
 @dataclass
 class MaskResult:
@@ -52,6 +55,38 @@ def relabel_hair(labels: np.ndarray, rgb: np.ndarray, chin_y: float) -> np.ndarr
     return out
 
 
+def shoes(labels: np.ndarray, person: np.ndarray, face_height: float) -> np.ndarray:
+    """The "accessories" a standing person's legs end in: shoes carry that label too, and pale ones were cut away with
+    the cups and bags. Only what overlaps the legs' width and touches them counts."""
+    ys = np.nonzero(person.any(1))[0]
+    height = ys[-1] - ys[0]
+    if height < STANDING_FACES * face_height:
+        return np.zeros_like(person)
+    zone = np.zeros_like(person)
+    reach = SHOE_ZONE * height
+    top = int(ys[-1] - reach)
+    xs = np.nonzero(person[top:].any(0))[0]
+    side = int(0.3 * reach)
+    zone[top:int(ys[-1] + reach) + 1, max(xs[0] - side, 0):xs[-1] + side + 1] = True
+    lab, n = ndimage.label((labels == ACCESSORIES) & zone)
+    touching = np.unique(lab[ndimage.binary_dilation(person, iterations=2)])
+    return np.isin(lab, touching[touching > 0])
+
+
+def hat(labels: np.ndarray, face_box) -> np.ndarray:
+    """The box of an accessory that sits on the head, however wide its brim, down to the chin: the labels leave out the
+    brim's shaded underside, so inside it the matte decides alone."""
+    x0, y0, x1, y1 = face_box
+    lab, _ = ndimage.label(labels == ACCESSORIES)
+    crown = lab[max(int(y0 - 0.5 * (y1 - y0)), 0):max(int(y0 + 0.15 * (y1 - y0)), 1), max(x0, 0):max(x1, 1)]
+    if (crown > 0).mean() < 0.3:
+        return np.zeros(labels.shape, bool)
+    ys, xs = np.nonzero(lab == np.bincount(crown[crown > 0]).argmax())
+    out = np.zeros(labels.shape, bool)
+    out[ys.min():y1 + 1, xs.min():xs.max() + 1] = True
+    return out
+
+
 def isolate_person(alpha: np.ndarray, labels: np.ndarray, face_box, margin_px: float) -> MaskResult:
     """alpha: matte; labels: person parts (0 = background); face_box: (x0, y0, x1, y1) of the chosen face.
 
@@ -73,6 +108,7 @@ def isolate_person(alpha: np.ndarray, labels: np.ndarray, face_box, margin_px: f
     person = _component_at(((labels > 0) & (labels != ACCESSORIES)) | ((labels == ACCESSORIES) & head), face)
     if not person.any():
         return MaskResult(alpha.copy(), 0.0, False)
+    person |= shoes(labels, person, fh) | hat(labels, (x0, y0, x1, y1))
     # soft allowance: 1 inside the person (plus margin), fading to 0 over another margin
     dist = ndimage.distance_transform_edt(~person)
     allow = np.clip(1 - (dist - margin_px) / max(margin_px, 1.0), 0, 1)
