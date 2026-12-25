@@ -478,7 +478,8 @@ code for them was written new, from what an avatar has to do, not from that proj
 - **A flap under the chin.** Below the jaw two skins crossed, the statue's and the template's, and strips of either
   came to the front. The template is now laid onto the statue there and replaces it down to the neck (`rig/jaw.py`).
 - **Purple skin.** In front of a stage wall the face had more blue than green, which no skin has in white light. That
-  rule finds coloured light without guessing about anybody's tone: where it holds, the photo's blue and red are scaled
-  back to skin's usual range (`prep.colour_cast`); every other photo is left as it is.
+  rule finds coloured light without guessing about anybody's tone; every other photo is left as it is. One factor for
+  the whole photo turned a grey coat yellow, as the light was warm from one side and blue from the other: skin is now
+  brought to its usual hue place by place, and the rest only loses its excess of blue (`prep.colour_cast`).
 - **Seven gigabytes for a neck.** Looking for the nearest point of the head from the feet makes most of its triangles
   candidates for each vertex. Only vertices near the head are asked now, in portions: 2 GB at the peak.

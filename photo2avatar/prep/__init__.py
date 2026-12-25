@@ -88,31 +88,64 @@ def relight(img: Image.Image, light: float) -> Image.Image:
 
 
 SKIN_POINTS = [205, 425, 50, 280, 151, 9, 195]      # cheeks, forehead, bridge of the nose
-SKIN_BLUE, SKIN_RED = 0.8, (1.25, 1.9)               # blue and red against green of skin in white light, linear
+SKIN_BLUE, SKIN_RED = 0.72, (1.3, 1.6)               # blue and red against green of skin in white light, linear
+SKIN_LABELS = (2, 3)                                 # body skin, face
+HAIR_LABEL = 1
+CAST_STRENGTH = 0.9
 
 
-def colour_cast(img: Image.Image, landmarks: np.ndarray) -> np.ndarray | None:
-    """Factors (linear light) that take coloured light off a photo, or None where the light is fine. No skin, pale or
-    dark, has more blue than green: where the face has, a stage or a neon sign lit it."""
-    at = landmarks[SKIN_POINTS, :2].round().astype(int)
+def _linear(img: Image.Image) -> np.ndarray:
     a = np.asarray(img.convert("RGB"), np.float32) / 255
-    r = max(1, round(np.ptp(landmarks[:, 0]) / 40))
-    w, h = img.size
-    a = np.stack([a[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1].reshape(-1, 3).mean(0)
-                  for x, y in np.c_[at[:, 0].clip(0, w - 1), at[:, 1].clip(0, h - 1)]])
-    red, green, blue = np.median(((a + 0.055) / 1.055) ** 2.4, 0)
+    return np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+
+
+def colour_cast(img: Image.Image, landmarks: np.ndarray, labels: np.ndarray) -> np.ndarray | None:
+    """(H, W, 3) factors in linear light that take coloured light off a photo, or None where the light is fine. No
+    skin, pale or dark, has more blue than green: where the face has, a stage or a neon sign lit it.
+
+    Such light seldom has one colour, so skin is brought to skin's usual hue place by place, its brightness and detail
+    kept. Of the rest nobody knows the true colour; only the blue that exceeds red and green is taken back,
+    and purple out of hair."""
+    from scipy import ndimage
+
+    at = landmarks[SKIN_POINTS, :2].round().astype(int)
+    lin = _linear(img)
+    width = float(np.ptp(landmarks[:468, 0]))
+    r = max(1, round(width / 40))
+    h, w = lin.shape[:2]
+    spots = np.stack([lin[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1].reshape(-1, 3).mean(0)
+                      for x, y in np.c_[at[:, 0].clip(0, w - 1), at[:, 1].clip(0, h - 1)]])
+    red, green, blue = np.median(spots, 0)
     if blue <= 1.02 * green:
         return None
-    gain = np.array([np.clip(red / green, *SKIN_RED) * green / red, 1.0, SKIN_BLUE * green / blue])
-    grey = np.array([0.2126, 0.7152, 0.0722])
-    return gain * (grey @ [red, green, blue]) / (grey @ (gain * [red, green, blue]))     # as bright as before
+    skin = np.isin(labels, SKIN_LABELS)
+    base = lin + 0.004
+    read = (skin & (lin.max(-1) > 0.01)).astype(np.float32)
+    share = ndimage.gaussian_filter(read, 0.07 * width) + 1e-6
+    aim = np.log([np.clip(red / green, *SKIN_RED), SKIN_BLUE])
+    gain = np.ones_like(lin)
+    for c, to in zip((0, 2), aim, strict=True):
+        hue = np.log(base[..., c] / base[..., 1]).clip(-1.5, 1.5)
+        gain[..., c] = np.exp(CAST_STRENGTH * (to - ndimage.gaussian_filter(hue * read, 0.07 * width) / share))
+    grey = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    gain *= ((base @ grey) / ((base * gain) @ grey))[..., None]
+    rest = np.ones_like(lin)
+    rest[..., 2] = np.minimum(1, (1.1 * base[..., :2].max(-1) / base[..., 2])) ** CAST_STRENGTH
+    hair = labels == HAIR_LABEL                           # never purple by itself: brown or black at most
+    for c, most in ((0, 1.5), (2, 0.9)):
+        rest[hair, c] = np.minimum(1, most * base[hair, 1] / base[hair, c]) ** CAST_STRENGTH
+    edge = ndimage.gaussian_filter(skin.astype(np.float32), max(0.012 * width, 0.7))[..., None]
+    return gain * edge + rest * (1 - edge)
 
 
 def uncast(img: Image.Image, gain: np.ndarray | None) -> Image.Image:
+    """A photo with the factors of colour_cast applied, at whatever size it has."""
     if gain is None:
         return img
-    a = np.asarray(img.convert("RGB"), np.float32) / 255
-    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4) * gain.astype(np.float32)
+    if gain.shape[1::-1] != img.size:
+        gain = np.stack([np.asarray(Image.fromarray(gain[..., c].astype(np.float32)).resize(img.size, Image.BILINEAR))
+                         for c in range(3)], -1)
+    lin = _linear(img) * gain
     lin /= np.maximum(lin.max(-1, keepdims=True), 1)
     a = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.maximum(lin, 1e-6) ** (1 / 2.4) - 0.055)
     return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
@@ -144,9 +177,6 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
         warnings.append(f"{face.n_faces} faces found; using the largest")
     if face.width < MIN_FACE_PX:
         warnings.append(f"face is small ({face.width:.0f} px wide); a closer or sharper photo gives better detail")
-    cast = colour_cast(img, face.landmarks)
-    if cast is not None:
-        warnings.append("coloured light on the face was taken off; daylight or a white lamp gives truer colours")
     if light == 1 and face_light(img, face.landmarks) < DARK_FACE:
         warnings.append("the face is rather dark in the photo; if it was taken in the shade, --light 2 brightens it")
     yaw, pitch, _ = geometry.angles_from_matrix(face.pose)
@@ -155,6 +185,9 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
 
     labels = relabel_hair(part_labels(img), np.asarray(img.convert("RGB"), np.float32) / 255,
                           float(face.landmarks[CHIN, 1]))
+    cast = colour_cast(img, face.landmarks, labels)
+    if cast is not None:
+        warnings.append("coloured light on the face was taken off; daylight or a white lamp gives truer colours")
     m = isolate_person(matte(img) if alpha is None else alpha, labels, face.box, margin_px=max(img.size) / 128)
     if not m.person_found:
         warnings.append("person segmentation failed; kept the whole matte")
@@ -212,6 +245,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     meta = {
         "source": str(Path(image).name), "source_size": list(img.size), "size": out_size,
         "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, "framing": framing, "light": light,
+        "coloured_light": cast is not None,
         "source_scale": source.width / img.width, "pose": pose, **asdict(res),
     }
     meta.pop("out_dir")
