@@ -558,8 +558,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         iris = iris_rgb(src.img, lm_src)
     else:
         iris = iris_rgb(rgba, lm_photo)
-    if face.get("coloured_light"):            # a stage's blue light made brown eyes blue
-        iris = None
+    if face.get("coloured_light"):            # a stage's blue light made brown eyes blue: only how dark they are counts
+        iris = None if iris is None else DEFAULT_IRIS * np.clip(iris.mean() / np.mean(DEFAULT_IRIS), 0.4, 1)
     eye = pick_eye_texture(iris, cands)
     eye_path = eye_dir / f"{eye}_eye.png"
     # the nearest texture's pattern in the photo's iris colour, or a plain dark brown where the photo's irises

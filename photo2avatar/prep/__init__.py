@@ -105,7 +105,7 @@ def colour_cast(img: Image.Image, landmarks: np.ndarray, labels: np.ndarray) -> 
 
     Such light seldom has one colour, so skin is brought to skin's usual hue place by place, its brightness and detail
     kept. Of the rest nobody knows the true colour; only the blue that exceeds red and green is taken back,
-    and purple out of hair."""
+    with most of any faint tint, and purple out of hair."""
     from scipy import ndimage
 
     at = landmarks[SKIN_POINTS, :2].round().astype(int)
@@ -131,6 +131,12 @@ def colour_cast(img: Image.Image, landmarks: np.ndarray, labels: np.ndarray) -> 
     gain *= ((base @ grey) / ((base * gain) @ grey))[..., None]
     rest = np.ones_like(lin)
     rest[..., 2] = np.minimum(1, (1.1 * base[..., :2].max(-1) / base[..., 2])) ** CAST_STRENGTH
+    # a faint colour is then more likely the light's than the cloth's; a strong one is the cloth's own
+    now = base * rest
+    top = now.max(-1)
+    faint = np.clip((0.75 - (top - now.min(-1)) / top) / 0.3, 0, 1)[..., None]
+    flat = (now @ grey)[..., None]
+    rest *= (flat + (now - flat) * (1 - 0.8 * faint)) / now
     hair = labels == HAIR_LABEL                           # never purple by itself: brown or black at most
     for c, most in ((0, 1.5), (2, 0.9)):
         rest[hair, c] = np.minimum(1, most * base[hair, 1] / base[hair, c]) ** CAST_STRENGTH
