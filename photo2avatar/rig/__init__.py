@@ -21,7 +21,7 @@ from scipy.spatial import Delaunay, cKDTree
 from .. import blender
 from ..post import BROWS, EAR_L, EAR_R, load_landmarks
 from ..post.texture import save_png, welded
-from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
+from .fit import CHIN, HOLE_INSET_M, Fit, closest_within, fit, regions, sstep
 from .jaw import END, chin_front, clean_neck, hidden_skin, settle, spare, to_end, under_jaw
 from .shoes import SHOE_ASSET, build_shoes, shoe_colour
 from .template import Template, ensure_template
@@ -400,7 +400,7 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
         return None
     X, T = f.verts["body"], tpl.data["body/tris"]
     head = trimesh.Trimesh(X, T[reg["keep"][T].all(1)], process=False)
-    c, d, t = trimesh.proximity.closest_point(head, V)
+    c, d, t = closest_within(head, V, 0.02)
     under = reg["under"][head.faces].any(1)[t] if "under" in reg else np.zeros(len(V), bool)
     w = smoothstep(0.012, 0.005, d) * (np.einsum("ij,ij->i", N, head.face_normals[t]) > 0.2)
     ears, cx = lm[[EAR_L, EAR_R]], float(lm[[EAR_L, EAR_R], 0].mean())

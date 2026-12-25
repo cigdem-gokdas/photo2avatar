@@ -87,9 +87,40 @@ def relight(img: Image.Image, light: float) -> Image.Image:
     return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
 
 
+SKIN_POINTS = [205, 425, 50, 280, 151, 9, 195]      # cheeks, forehead, bridge of the nose
+SKIN_BLUE, SKIN_RED = 0.8, (1.25, 1.9)               # blue and red against green of skin in white light, linear
+
+
+def colour_cast(img: Image.Image, landmarks: np.ndarray) -> np.ndarray | None:
+    """Factors (linear light) that take coloured light off a photo, or None where the light is fine. No skin, pale or
+    dark, has more blue than green: where the face has, a stage or a neon sign lit it."""
+    at = landmarks[SKIN_POINTS, :2].round().astype(int)
+    a = np.asarray(img.convert("RGB"), np.float32) / 255
+    r = max(1, round(np.ptp(landmarks[:, 0]) / 40))
+    w, h = img.size
+    a = np.stack([a[max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1].reshape(-1, 3).mean(0)
+                  for x, y in np.c_[at[:, 0].clip(0, w - 1), at[:, 1].clip(0, h - 1)]])
+    red, green, blue = np.median(((a + 0.055) / 1.055) ** 2.4, 0)
+    if blue <= 1.02 * green:
+        return None
+    gain = np.array([np.clip(red / green, *SKIN_RED) * green / red, 1.0, SKIN_BLUE * green / blue])
+    grey = np.array([0.2126, 0.7152, 0.0722])
+    return gain * (grey @ [red, green, blue]) / (grey @ (gain * [red, green, blue]))     # as bright as before
+
+
+def uncast(img: Image.Image, gain: np.ndarray | None) -> Image.Image:
+    if gain is None:
+        return img
+    a = np.asarray(img.convert("RGB"), np.float32) / 255
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4) * gain.astype(np.float32)
+    lin /= np.maximum(lin.max(-1, keepdims=True), 1)
+    a = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.maximum(lin, 1e-6) ** (1 / 2.4) - 0.055)
+    return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
+
+
 def face_light(img: Image.Image, landmarks: np.ndarray) -> float:
     """Linear brightness of the skin on forehead, cheeks and nose."""
-    at = landmarks[[205, 425, 50, 280, 151, 9, 195], :2].round().astype(int)
+    at = landmarks[SKIN_POINTS, :2].round().astype(int)
     a = np.asarray(img.convert("RGB"), np.float32) / 255
     a = a[at[:, 1].clip(0, img.height - 1), at[:, 0].clip(0, img.width - 1)]
     return float(np.median(((a + 0.055) / 1.055) ** 2.4 @ [0.2126, 0.7152, 0.0722]))
@@ -113,6 +144,9 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
         warnings.append(f"{face.n_faces} faces found; using the largest")
     if face.width < MIN_FACE_PX:
         warnings.append(f"face is small ({face.width:.0f} px wide); a closer or sharper photo gives better detail")
+    cast = colour_cast(img, face.landmarks)
+    if cast is not None:
+        warnings.append("coloured light on the face was taken off; daylight or a white lamp gives truer colours")
     if light == 1 and face_light(img, face.landmarks) < DARK_FACE:
         warnings.append("the face is rather dark in the photo; if it was taken in the shade, --light 2 brightens it")
     yaw, pitch, _ = geometry.angles_from_matrix(face.pose)
@@ -142,7 +176,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     bbox = (*p.min(0), *p.max(0))
     M = geometry.crop_matrix(*geometry.square_crop(bbox, FILL), out_size) @ R
 
-    rgb = _warp(relight(img, light), M, out_size, Image.BICUBIC)
+    rgb = _warp(relight(uncast(img, cast), light), M, out_size, Image.BICUBIC)
     a = _warp(Image.fromarray(m.alpha, "F"), M, out_size, Image.BILINEAR)
     a8 = Image.fromarray((np.asarray(a).clip(0, 1) * 255 + 0.5).astype(np.uint8), "L")
     person = rgb.copy()
@@ -159,7 +193,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
 
     source = load_image(image, max_side=SOURCE_SIDE) if max(img.size) >= MAX_INPUT_SIDE else img
-    relight(source, light).save(out / "source.jpg", quality=95)
+    relight(uncast(source, cast), light).save(out / "source.jpg", quality=95)
 
     lm = face.landmarks.copy()
     k = math.sqrt(abs(np.linalg.det(M[:2, :2])))

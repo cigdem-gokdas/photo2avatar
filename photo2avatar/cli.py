@@ -275,6 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         from ._quiet import filter_stderr
 
         filter_stderr()
+        if hasattr(sys.stdout, "reconfigure"):       # a log keeps every step, whatever ends the run
+            sys.stdout.reconfigure(line_buffering=True)
     args = build_parser().parse_args(argv)
     return args.func(args)
 

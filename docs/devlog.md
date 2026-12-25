@@ -477,3 +477,8 @@ code for them was written new, from what an avatar has to do, not from that proj
   graze the cheek, the nearest skin facing the camera counts instead. It is optional: it wants Python 3.12 and 6 GB.
 - **A flap under the chin.** Below the jaw two skins crossed, the statue's and the template's, and strips of either
   came to the front. The template is now laid onto the statue there and replaces it down to the neck (`rig/jaw.py`).
+- **Purple skin.** In front of a stage wall the face had more blue than green, which no skin has in white light. That
+  rule finds coloured light without guessing about anybody's tone: where it holds, the photo's blue and red are scaled
+  back to skin's usual range (`prep.colour_cast`); every other photo is left as it is.
+- **Seven gigabytes for a neck.** Looking for the nearest point of the head from the feet makes most of its triangles
+  candidates for each vertex. Only vertices near the head are asked now, in portions: 2 GB at the peak.

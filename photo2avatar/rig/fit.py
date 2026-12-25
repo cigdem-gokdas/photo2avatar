@@ -103,6 +103,23 @@ class Fit:
         return self.s * np.asarray(P, float) @ self.R.T + self.t
 
 
+def closest_within(mesh: trimesh.Trimesh, P: np.ndarray, reach: float, chunk: int = 4000):
+    """trimesh's closest_point for the points within `reach` of the mesh: (points, distances, triangles), with
+    infinite distance for the others. Asked for the feet of a body, a small head offers most of its triangles for each
+    point, and a full body took 7 GB."""
+    from scipy.spatial import cKDTree
+
+    P = np.asarray(P, float)
+    at, dist, tri = P.copy(), np.full(len(P), np.inf), np.zeros(len(P), int)
+    used = np.unique(mesh.faces)
+    d, _ = cKDTree(mesh.vertices[used]).query(P, distance_upper_bound=reach + mesh.edges_unique_length.max())
+    near = np.nonzero(np.isfinite(d))[0]
+    for i in range(0, len(near), chunk):
+        k = near[i:i + chunk]
+        at[k], dist[k], tri[k] = trimesh.proximity.closest_point(mesh, P[k])
+    return at, dist, tri
+
+
 def regions(tpl: Template) -> dict:
     """Template-space vertex masks: face (inside the face oval, facing forward), mouth interior, kept head."""
     V, T = tpl.mesh("body")
