@@ -211,3 +211,78 @@ def test_overlapping_uv_layers_get_their_own_charts():
     a, b = out[7, 1] - out[7, 0], out[7, 2] - out[7, 0]
     assert np.isclose(abs(a[0] * b[1] - a[1] * b[0]) / 2, 0.5) and (own == own[7]).sum() == 1
     assert np.allclose(out[:7], flat[:7])
+
+
+def test_skin_gain_is_for_pale_skin_only():
+    from photo2avatar.post.texture import CHROMA, skin_chroma
+
+    pale, tanned, glow = skin_chroma(np.array([[0.9, 0.8, 0.76], [0.8, 0.6, 0.5], [0.6, 0.25, 0.1]]))
+    assert pale > 0.95 * CHROMA and 0.95 < tanned < 1.15 and glow < 0.6
+
+
+def person_with_arms_down():
+    """A striped shirt (12 px repeat) over a green skirt, both arms against the body, hands on the skirt."""
+    rgba = np.zeros((600, 300, 4), np.float32)
+    rgba[40:560, 90:210, 3] = 1
+    rgba[40:560, 90:210, :3] = [0.35, 0.42, 0.33]
+    x = np.arange(90, 210)
+    shirt = np.where((x // 6 % 2 == 0)[:, None], [0.6, 0.2, 0.3], [0.2, 0.18, 0.2])
+    rgba[40:300, 90:210, :3] = shirt
+    rgba[300:340, 90:110, :3] = shirt[:20]                                   # the sleeves end lower than the shirt
+    rgba[300:340, 190:210, :3] = shirt[-20:]
+    pose = {"left_elbow": [100, 200, 1.0], "left_wrist": [100, 335, 1.0], "left_index": [100, 370, 1.0],
+            "right_elbow": [200, 200, 1.0], "right_wrist": [200, 335, 1.0], "right_index": [200, 370, 1.0]}
+    return rgba, np.where(rgba[..., 3] > 0, 4, 0).astype(np.uint8), pose
+
+
+def test_sleeve_and_skirt_beside_it_are_read_apart():
+    from photo2avatar.post.hidden import read_materials
+
+    rgba, parts, pose = person_with_arms_down()
+    m = read_materials(rgba, parts, rgba[..., 3] > 0.5, pose)
+    shirt, skirt = (m.votes(np.array([[150.0, y]])).argmax() for y in (150.0, 480.0))
+    assert shirt != skirt
+    assert m.votes(np.array([[150.0, 320.0]])).argmax() == skirt             # not the cuffs' stripes
+    assert m.votes(np.array([[100.0, 320.0]])).argmax() != skirt             # the cuff
+    assert m.hands[370, 100] and m.votes(np.array([[100.0, 375.0]])).argmax() == skirt    # behind the hand
+
+
+def test_stripes_are_found_and_a_plain_garment_has_none():
+    from photo2avatar.post.hidden import find_stripes, read_materials
+
+    rgba, parts, _ = person_with_arms_down()
+    m = read_materials(rgba, parts, rgba[..., 3] > 0.5)
+    got = find_stripes(rgba, parts, m)
+    assert len(got) == 1
+    s = next(iter(got.values()))
+    assert abs(s.period - 12) < 0.6 and s.profile.std() > 0.05
+    rgba, parts = photo_of_two_garments()
+    assert not find_stripes(rgba, parts, read_materials(rgba, parts, rgba[..., 3] > 0.5))
+
+
+def test_pattern_tracks_go_on_through_the_armpits_but_not_through_the_crotch():
+    from photo2avatar.post.hidden import sleeves_up, tracks
+
+    m = np.zeros((90, 80), bool)
+    m[0:30, 10:70] = True                                                    # shoulders
+    m[30:60, 10:20] = m[30:60, 24:56] = m[30:60, 60:70] = True               # arm, torso, arm
+    ts, ids = sleeves_up(*tracks(m))
+    assert ids[10, 40] == ids[45, 40] and ids[10, 12] == ids[45, 12] and ids[10, 68] == ids[45, 68]
+    legs = np.zeros((90, 80), bool)
+    legs[0:30, 10:70] = True
+    legs[30:90, 10:35] = legs[30:90, 45:70] = True
+    ts, ids = sleeves_up(*tracks(legs))
+    assert ids[10, 20] == ids[10, 60] != ids[60, 20]
+
+
+def test_spot_on_the_outline_is_mended_and_a_band_stays():
+    from photo2avatar.post.hidden import mend_outline
+
+    rgba, parts = photo_of_two_garments()
+    solid = rgba[..., 3] > 0.5
+    rgba[210:217, 30:36, :3] = [0.8, 0.8, 0.85]
+    out = mend_outline(rgba, parts, solid)
+    assert np.abs(out[213, 32, :3] - 0.3).max() < 0.05
+    assert np.allclose(out[213, 45], rgba[213, 45])
+    rgba[210:217, 30:70, :3] = [0.8, 0.8, 0.85]
+    assert np.allclose(mend_outline(rgba, parts, solid)[213, 50], rgba[213, 50])

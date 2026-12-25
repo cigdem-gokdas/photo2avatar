@@ -8,7 +8,7 @@ from PIL import Image
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from ..post.texture import bilinear, smoothstep, to_albedo
+from ..post.texture import bilinear, skin_chroma, smoothstep, to_albedo
 
 MOUTH_RGB = np.array([0.16, 0.06, 0.06])   # inner lips and mouth: TalkingHead lights made 0.32 read as lipstick
 RAY_OFFSET_M = 0.004
@@ -114,7 +114,8 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
         if alpha is not None:
             w *= smoothstep(0.85, 0.98, bilinear(alpha[..., None], uvp)[:, 0])
         sel = w > 0
-        pc = to_albedo(photo.sample(uvp[sel]))
+        pc = photo.sample(uvp[sel])
+        pc = to_albedo(pc, skin_chroma(pc)[:, None])
         # the photo's colours to the statue's on average (a gain per channel over the blended area): the
         # statue's texture took them through the image-to-3D model and its own fill, and an unmatched patch
         # showed as a lighter mask round the nose and mouth

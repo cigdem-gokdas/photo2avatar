@@ -265,3 +265,18 @@ def test_neck_column_drops_the_shoulder_flaps():
     neck = np.array([0.0, 1.4, 0.0])
     V = np.array([[0.0, 1.38, 0.05], [0.15, 1.38, -0.03], [0.15, 1.6, 0.0]])     # throat, shoulder, ear height
     assert neck_column(V, neck).tolist() == [True, False, True]
+
+
+def test_hands_under_sleeves_take_the_hands_own_colour_not_tanned_legs():
+    from photo2avatar.rig import hand_skin
+
+    rgba = np.zeros((400, 200, 4))
+    rgba[20:380, 50:150] = [0.3, 0.3, 0.6, 1]
+    parts = np.where(rgba[..., 3] > 0, 4, 0)
+    rgba[250:380, 60:140, :3] = [0.7, 0.45, 0.35]
+    parts[250:380, 60:140] = 2
+    rgba[180:210, 50:75, :3] = [0.85, 0.75, 0.7]
+    parts[180:210, 50:75] = 2
+    pose = {"left_elbow": [62, 100, 1.0], "left_wrist": [62, 178, 1.0], "left_index": [62, 205, 1.0]}
+    rgb, bare = hand_skin(rgba, parts, pose)
+    assert np.allclose(rgb, [0.85, 0.75, 0.7]) and not bare

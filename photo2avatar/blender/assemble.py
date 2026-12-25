@@ -199,6 +199,102 @@ def aim(rig, bone, direction):
     bpy.context.view_layer.update()
 
 
+SKIRT_LEGS = 0.03     # m above a skirt's hem that the legs inside it are kept; higher up they are never seen
+SKIRT_LINING = 0.02   # m behind the cloth up to which a surface is its lining and not a leg
+SKIRT_TAPER = 0.35    # how far the legs' tops are drawn in towards the bone there
+SKIRT_MIN = 0.25      # share of the thigh a garment must reach below the crotch, closed between the legs
+
+
+def soften_skirt(shell, rig):
+    """A skirt hangs from both legs. Bone heat splits it down the middle, one half to each thigh, so it creased
+    and tore open when the legs crossed, and the statue's legs inside it came out through the cloth. Its weights
+    now pass smoothly from one thigh to the other, and the legs end a little above its hem."""
+    import bmesh
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    legs = [rig.data.bones[s + "UpLeg"] for s in ("Left", "Right")]
+    top = np.array([x.head_local[:] for x in legs])
+    knee = np.array([x.tail_local[:] for x in legs])
+    thigh = float(np.linalg.norm(knee - top, axis=1).mean())
+    shin = [np.array(rig.data.bones[s + "Leg"].tail_local[:]) for s in ("Left", "Right")]
+    me = shell.data
+    n = len(me.vertices)
+    co = np.empty(n * 3)
+    me.vertices.foreach_get("co", co)
+    P = co.reshape(-1, 3)
+    me.calc_loop_triangles()
+    tree = BVHTree.FromPolygons([Vector(q) for q in P], [tuple(t.vertices) for t in me.loop_triangles])
+
+    def axes(z):
+        """Both legs' (x, y) at height z."""
+        out = []
+        for t, k, s in zip(top, knee, shin, strict=True):
+            a, b_ = (t, k) if z > k[2] else (k, s)
+            f = np.clip((a[2] - z) / max(a[2] - b_[2], 1e-6), 0, 1)
+            out.append((a + f * (b_ - a))[:2])
+        return np.array(out)
+
+    # down from the hips: is there cloth in front of and behind the gap between the legs?
+    z0 = float(top[:, 2].mean())
+    hem = None
+    for z in np.arange(z0 - 0.2 * thigh, min(s[2] for s in shin), -0.005):
+        m = axes(z).mean(0)
+        hits = [tree.ray_cast(Vector((m[0], m[1] + s * 0.5, z)), Vector((0, -s, 0)), 1.0)[0] for s in (-1, 1)]
+        if hits[0] is None or hits[1] is None or hits[1][1] - hits[0][1] < 0.05:
+            break
+        hem = float(z)
+    if hem is None or z0 - hem < (0.2 + SKIRT_MIN) * thigh:
+        return
+    groups = {g.index: g.name for g in shell.vertex_groups}
+    W = {}
+    for v in me.vertices:
+        for g in v.groups:
+            W.setdefault(groups[g.group], np.zeros(n))[v.index] = g.weight
+    arm = sum((w for k, w in W.items() if any(t in k for t in ("Arm", "Hand", "Shoulder"))), np.zeros(n))
+    zone = np.nonzero((P[:, 2] > hem - 0.01) & (P[:, 2] < z0) & (arm < 0.3))[0]
+    # inside: more cloth further out, seen from the middle between the legs (an arm beside the skirt is not it)
+    # and its lining, close behind the cloth, moves with it: with its old weights it came out at the sides
+    inner, lining = np.zeros(n, bool), np.zeros(n, bool)
+    for i in zone:
+        d = Vector((*(P[i, :2] - axes(P[i, 2]).mean(0)), 0.0)).normalized()
+        o = Vector(P[i]) + 0.002 * d
+        loc, _, t, dist = tree.ray_cast(o, d, 0.12)
+        if t is not None and arm[list(me.loop_triangles[t].vertices)].max() < 0.3:
+            inner[i] = True
+            lining[i] = dist < SKIRT_LINING
+    cloth = zone[~inner[zone] | lining[zone]]
+    names = [(s + "UpLeg", s + "Leg") for s in ("Left", "Right")]
+    get = lambda k: W.get(k, np.zeros(n))[cloth]  # noqa: E731
+    total = sum(get(k) for pair in names for k in pair)
+    A = np.array([axes(z) for z in P[cloth, 2]])                         # (cloth, 2 legs, xy)
+    ab = A[:, 0] - A[:, 1]
+    t = ((P[cloth, :2] - A[:, 1]) * ab).sum(1) / np.maximum((ab ** 2).sum(1), 1e-9)
+    left = sstep(-0.1, 1.1, t)
+    f = 1 - sstep(z0 - 0.35 * thigh, z0 - 0.1 * thigh, P[cloth, 2])      # full below the crotch
+    for (up, low), share in zip(names, (left, 1 - left), strict=True):
+        for k, goal in ((up, total * share), (low, 0.0 * total)):
+            g = shell.vertex_groups.get(k) or shell.vertex_groups.new(name=k)
+            new = get(k) * (1 - f) + goal * f
+            for i, w in zip(cloth, new, strict=True):
+                g.add([int(i)], float(w), "REPLACE")
+    # the legs' tops taper off inside the skirt, or a leg stepping forward comes through its front
+    leg = zone[inner[zone] & ~lining[zone]]
+    A = np.array([axes(z) for z in P[leg, 2]]).reshape(-1, 2, 2)
+    own = A[np.arange(len(leg)), (np.linalg.norm(P[leg, None, :2] - A, axis=2)).argmin(1)]
+    P[leg, :2] += (own - P[leg, :2]) * (SKIRT_TAPER * sstep(hem - 0.01, hem + SKIRT_LEGS, P[leg, 2]))[:, None]
+    me.vertices.foreach_set("co", P.ravel())
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    doomed = [x for x in bm.faces if all(inner[v.index] and v.co.z > hem + SKIRT_LEGS for v in x.verts)]
+    bmesh.ops.delete(bm, geom=doomed, context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    print("SKIRT hem", round(hem, 3), "cloth", len(cloth), "inner", int(inner.sum()), "faces removed", len(doomed))
+
+
 TORN = 2.5          # edge stretch from the photo pose to the A-pose that marks a torn contact
 TORN_FACES = 12     # fewer stretched faces than this are a wrinkle, not a web: a patch would show more
 
@@ -213,16 +309,41 @@ def _edge_lengths(o):
     return np.linalg.norm(co[ev[:, 0]] - co[ev[:, 1]], axis=1)
 
 
-def fill_holes(bm, rim):
+SHADE = "Shade"        # vertex colours of the patches; 1 everywhere else
+
+
+def texture_of(o):
+    """The object's base colour texture as (H, W, 3) linear light, bottom row first; None without one."""
+    for m in o.data.materials:
+        for node in m.node_tree.nodes if m and m.use_nodes else ():
+            if node.type == "TEX_IMAGE" and node.image and node.image.size[0]:
+                w, h = node.image.size
+                px = np.empty(w * h * 4, np.float32)
+                node.image.pixels.foreach_get(px)
+                c = px.reshape(h, w, 4)[..., :3]
+                return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return None
+
+
+def fill_holes(bm, rim, tex=None):
     """Close the boundary loops a cut left (edges between `rim` vertices; the shell's own openings, such as
-    the one the template head covers, stay open). Patches face the way their neighbours do and take the UV
-    of one rim loop, not (0, 0)."""
+    the one the template head covers, stay open). Patches face the way their neighbours do. They have no place
+    in the texture: a patch takes the UV of its brightest rim corner, and vertex colours (which darken the
+    texture) bring every other corner to the colour it has beside the patch. In one flat colour a patch on a hip
+    showed as a darker piece with a hard edge."""
     import bmesh
 
     rim = {v for v in rim if v.is_valid}
     edges = [e for e in bm.edges if e.is_boundary and e.verts[0] in rim and e.verts[1] in rim]
     if not edges:
         return []
+    shade = bm.loops.layers.float_color.get(SHADE)
+    if tex is not None and shade is None:    # before any loop is held on to: a new layer moves them in memory
+        shade = bm.loops.layers.float_color.new(SHADE)
+        for face in bm.faces:
+            for loop in face.loops:
+                loop[shade] = (1, 1, 1, 1)
+        edges = [e for e in bm.edges if e.is_boundary and e.verts[0] in rim and e.verts[1] in rim]
     new = bmesh.ops.holes_fill(bm, edges=edges, sides=0)["faces"]
     fresh = set(new)
     for f in new:
@@ -239,11 +360,23 @@ def fill_holes(bm, rim):
     uv = bm.loops.layers.uv.active
     if uv is not None:                       # one rim UV per patch: rim loops lie on different UV islands
         for f in new:
-            rim = [lp for loop in f.loops for lp in loop.vert.link_loops if lp.face not in fresh]
-            if rim:
-                pick = rim[len(rim) // 2][uv].uv.copy()
-                for loop in f.loops:
-                    loop[uv].uv = pick
+            near = [next((lp for lp in loop.vert.link_loops if lp.face not in fresh), None) for loop in f.loops]
+            known = [lp for lp in near if lp is not None]
+            if not known:
+                continue
+            if tex is None:
+                pick = known[len(known) // 2][uv].uv.copy()
+            else:
+                H, W = tex.shape[:2]
+                rgb = np.array([tex[int(lp[uv].uv.y * H) % H, int(lp[uv].uv.x * W) % W] for lp in known])
+                best = int(rgb.sum(1).argmax())
+                pick = known[best][uv].uv.copy()
+                worn = np.array([lp[shade][:3] for lp in known])           # the neighbour can be a patch itself
+                share = dict(zip(known, (rgb * worn / np.maximum(rgb[best], 1e-4)).clip(0, 1), strict=True))
+                for loop, lp in zip(f.loops, near, strict=True):
+                    loop[shade] = (*(share[lp] if lp is not None else (1, 1, 1)), 1)
+            for loop in f.loops:
+                loop[uv].uv = pick
     return new
 
 
@@ -330,7 +463,7 @@ def cut_hands(shell, rig, sides):
             t = float(q @ d)
             if abs(t - HAND_CUT_START) < RIM_SLIDE and np.linalg.norm(q - t * d) < 1.15 * r:
                 v.co = a + q + (HAND_CUT_START - t) * d
-    fill_holes(bm, rim)
+    fill_holes(bm, rim, texture_of(shell))
     bm.to_mesh(shell.data)
     bm.free()
     shell.data.update()
@@ -410,7 +543,7 @@ def match_wrist(o, shell, rig, side, sx):
         if rad < 1e-6:
             continue
         goal = float(np.interp(np.arctan2(py, px), grid, outline, period=2 * np.pi))
-        goal *= 1 - 0.08 * float(sstep(HAND_CUT_START, HAND_CUT_START - 0.006, s)) if s < HAND_CUT_START else 1.0
+        goal *= 1 - 0.25 * float(sstep(HAND_CUT_START, HAND_CUT_START - 0.01, s)) if s < HAND_CUT_START else 1.0
         k = 1 + f * (goal / rad - 1)
         v.co = a + s * d + (px * k + c[0] * f) * u + (py * k + c[1] * f) * w
 
@@ -596,7 +729,7 @@ def cut_feet(shell, rig, opening, shoes):
         if len(comp) < 2000 and _near_feet(rig, np.array([c.co[:] for c in comp]), planes, lift=0.05).all():
             loose += comp
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    fill_holes(bm, rim - set(loose))
+    fill_holes(bm, rim - set(loose), texture_of(shell))
     bm.to_mesh(shell.data)
     bm.free()
     shell.data.update()
@@ -646,7 +779,7 @@ def cut_torn(o, before):
     bmesh.ops.delete(bm, geom=list(faces), context="FACES")
     loose = [v for v in bm.verts if not v.link_faces]
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    fill_holes(bm, rim)
+    fill_holes(bm, rim, texture_of(o))
     bm.to_mesh(o.data)
     bm.free()
     o.data.update()
@@ -824,6 +957,8 @@ def main():
         g = shell.vertex_groups.new(name=name)
         for i, x in items:
             g.add([i], x, "REPLACE")
+    if full:
+        soften_skirt(shell, rig)
     mod = shell.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
     if full:
@@ -979,6 +1114,11 @@ def export(p):
     made = add_motions(p)
     for o in bpy.context.scene.objects:
         o.select_set(True)
+    for o in bpy.data.objects:               # or the exporter leaves the patches' colours out
+        colours = o.data.color_attributes if o.type == "MESH" else None
+        if colours and SHADE in colours:
+            colours.active_color = colours[SHADE]
+            colours.render_color_index = colours.active_color_index
     bpy.ops.export_scene.gltf(
         filepath=p["out"], export_format="GLB", use_selection=False,
         export_skins=True, export_morph=True, export_morph_normal=True, export_morph_tangent=False,
@@ -986,7 +1126,8 @@ def export(p):
         export_animations=bool(made), export_animation_mode="NLA_TRACKS", export_force_sampling=True,
         export_frame_step=2, export_anim_single_armature=True, export_morph_animation=False,
         export_optimize_animation_size=True, export_optimize_animation_keep_anim_armature=False,
-        export_image_format="AUTO", export_extras=False, export_def_bones=False, export_apply=False)
+        export_image_format="AUTO", export_vertex_color="ACTIVE",
+        export_extras=False, export_def_bones=False, export_apply=False)
     if p.get("blend"):
         bpy.ops.wm.save_as_mainfile(filepath=p["blend"])
     print("WROTE", p["out"])

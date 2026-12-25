@@ -7,12 +7,16 @@ garments as the photo shows them at the person's outline at the same height (pos
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import scipy.sparse as sp
 import trimesh
 from PIL import Image
 from scipy import ndimage
+from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
 
 from . import hidden
 
@@ -22,6 +26,7 @@ SOURCE_ERODE_PX = 5          # ... and sit this far inside the cut-out
 EPS = 1e-3                   # ray start offset along the normal (m)
 HAIR = 1                     # prep part label
 BORDER_SHARPNESS = 6         # how crisply one material passes into the next within a triangle
+HAND_FADE = 0.02             # of the height: the photo fades out this far from a hand that was in front of the body
 CHROMA = 1.6                 # photo -> albedo colour gain, see to_albedo
 EXPOSURE = 0.5               # photo -> albedo brightness, in linear light (see to_albedo)
 
@@ -39,6 +44,20 @@ def to_albedo(rgb: np.ndarray, chroma: float | np.ndarray | None = None) -> np.n
     lin = (L + (lin - L) * k).clip(0, 1)
     out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
     return out.clip(0, 1).astype(np.asarray(rgb).dtype if np.asarray(rgb).dtype.kind == "f" else np.float64)
+
+
+SKIN_CHROMA_FADE = (0.18, 0.34)   # saturation of the photo's skin from which the colour gain fades out
+SKIN_SATURATION = 0.38            # skin more saturated than this is a shadow's glow (the leg just under a hem)
+
+
+def skin_chroma(rgb: np.ndarray) -> np.ndarray:
+    """Colour gain (see to_albedo) for skin: the full gain is for pale skin, which a viewer's lights wash out;
+    skin that is already deep in colour in the photo (tanned legs, dark skin) turned orange with it."""
+    a = np.asarray(rgb, float)
+    mx = a.max(-1)
+    sat = (mx - a.min(-1)) / np.maximum(mx, 1e-3)
+    gain = 1 + (CHROMA - 1) * (1 - smoothstep(*SKIN_CHROMA_FADE, sat))
+    return gain * np.minimum(1, SKIN_SATURATION / np.maximum(sat, 1e-3))
 
 
 def smoothstep(e0, e1, x):
@@ -241,12 +260,15 @@ def is_glare(seen: np.ndarray, plain: np.ndarray, facing: np.ndarray) -> np.ndar
 
 def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known: np.ndarray, rgba: np.ndarray,
                    proj, parts: np.ndarray, solid: np.ndarray, hair_above_y: float | None,
-                   back_of_head: tuple | None) -> tuple[np.ndarray, np.ndarray, dict] | None:
+                   back_of_head: tuple | None, pose: dict | None = None
+                   ) -> tuple[np.ndarray, np.ndarray, dict] | None:
     """For the welded mesh: (vertices, labels) soft shares, (labels, vertices, 3) each label's colour at every
     vertex, and stats. Label 0 is hair, the others are the photo's materials (post/hidden.py)."""
-    mats = hidden.read_materials(rgba, parts, solid)
+    mats = hidden.read_materials(rgba, parts, solid, pose)
     if mats is None:
         return None
+    stripes = hidden.find_stripes(rgba, parts, mats)
+    hidden.one_garment(mats, stripes)
     H, W = parts.shape
     V = weld.vertices
     n = len(V)
@@ -289,7 +311,29 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
     gap[~hidden.shown_near(mats, uv[:, 1])] = np.inf
     mine = np.where(gap.min(1) < SEEN_MATCH, gap.argmin(1), -1)
     away = (votes.max(1) >= hidden.SEED_MARGIN) & (vn[:, 2] < AWAY)
-    seeds = np.where(known, mine, np.where(away, votes.argmax(1), -1))
+    sure = votes.max(1) >= hidden.SEED_MARGIN
+    if mats.hands is not None:                        # what lies behind a hand (the hand itself is replaced)
+        away |= sure & mats.hands[iy, ix]
+    hip = np.zeros(n, bool)                           # behind a forearm
+    scale = np.ptp(uv[:, 0]) / max(np.ptp(V[:, 0]), 1e-6)
+    for arm, r in mats.arms:                          # a forearm all round, and not the hip it hangs beside
+        there = arm[iy, ix]
+        front = there & known
+        if front.sum() > 20:
+            deep = np.percentile(V[front, 2], 90) - V[:, 2]
+            on = there & (deep < 2.4 * r / scale)
+            # the hip beside the arm can be as near: only the piece of surface the arm itself is made of
+            e = weld.edges_unique[on[weld.edges_unique].all(1)]
+            _, piece = connected_components(sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), False)
+            on &= piece == np.bincount(piece[front & on], minlength=1).argmax()
+            away = np.where(there, sure & on, away)
+            hip |= there & ~on
+    row = votes.argmax(1)
+    if hip.any():
+        v = replace(mats, ids=mats.behind).votes(uv)
+        row = np.where(hip, v.argmax(1), row)
+        away |= hip & (v.max(1) >= hidden.SEED_MARGIN)
+    seeds = np.where(known, mine, np.where(away, row, -1))
     seeds[is_hair] = -1
     lab = 1 + hidden.spread(graph, seeds)
     lab[is_hair] = 0
@@ -309,6 +353,14 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
                 part = known & (lab == g) & (limb == t)
                 if part.sum() > 50:
                     own[limb == t] = np.median(vc[part], 0)
+            # a limb whose skin was too little to tell (a face the light set apart from the rest) goes by the
+            # nearest skin in view, not by the whole body's: tanned legs put a brown rim under a pale chin
+            shown = known & np.isin(parts[iy, ix], hidden.SKIN_PARTS)
+            few = [t for t in np.unique(limb) if (known & (lab == g) & (limb == t)).sum() <= 50]
+            lost = np.isin(limb, few)
+            if lost.any() and shown.sum() > 50:
+                _, j = cKDTree(V[shown]).query(V[lost], k=50)
+                own[lost] = np.median(vc[shown][j], 1)
             own = hidden.neighbour_mean(weld, own, 20)
         near = known & (lab == g) & ~glare & (
             np.linalg.norm(hidden.to_lab(vc) - hidden.to_lab(own), axis=1) < hidden.OFFSET_MAX)
@@ -318,12 +370,13 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
             off[known & ~near] = 0
             colours[g] = (own + off).clip(0, 1)
     share = hidden.neighbour_mean(weld, np.eye(len(base))[lab], 10)
-    return share, colours, {"hair_sources": int(hair_seen.sum()), "materials": len(mats.colour)}
+    return share, colours, {"hair_sources": int(hair_seen.sum()), "materials": len(mats.colour)}, mats, stripes
 
 
 def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, rgba: np.ndarray, proj,
                  parts: np.ndarray | None = None, hair_above_y: float | None = None,
-                 back_of_head: tuple | None = None, solid: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
+                 back_of_head: tuple | None = None, solid: np.ndarray | None = None,
+                 pose: dict | None = None) -> tuple[np.ndarray, dict]:
     """low: decimated mesh with UVs; occlusion is tested against it too, because the baked texel positions lie
     on it (testing them against the dense mesh blocked concave spots such as eye sockets, where the decimated
     surface sits a few millimetres behind the dense one).
@@ -341,6 +394,7 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
     weld, inv = welded(low)
     if parts is not None:
         rgba = calm_hair(rgba, (parts == HAIR) & (rgba[..., 3] > 0.5))
+        rgba = hidden.mend_outline(rgba, parts, rgba[..., 3] > 0.5 if solid is None else solid, pose)
     src = rgba.copy()
     src[..., 3] = ndimage.minimum_filter(rgba[..., 3], size=2 * SOURCE_ERODE_PX + 1)
     vn = weld.vertex_normals
@@ -348,11 +402,11 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
     known = (vw > 0.5) & (vn[:, 2] > SOURCE_FACING)
     found = None if parts is None else hidden_colours(weld, vn, vc, known, rgba, proj, parts,
                                                       rgba[..., 3] > 0.5 if solid is None else solid,
-                                                      hair_above_y, back_of_head)
+                                                      hair_above_y, back_of_head, pose)
     if found is None:
         fill = harmonic_fill(weld, np.where(known[:, None], vc, 0.0), known)
-        found = np.ones((len(fill), 1)), fill[None], {"hair_sources": 0, "materials": 0}
-    share, colours, stats = found
+        found = np.ones((len(fill), 1)), fill[None], {"hair_sources": 0, "materials": 0}, None, {}
+    share, colours, stats, mats, stripes = found
     # 2. per texel: photo where visible, blended into the fill of its own triangle
     H, W = texpos.shape[:2]
     tri, bary = rasterize(np.asarray(low.visual.uv)[low.faces], H)
@@ -371,14 +425,28 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
             hair = parts == HAIR
             axis = weld.vertices[known][:, [0, 2]].mean(0) if back_of_head is None else back_of_head[2:0:-1]
             c = c * hidden.strands(P[on], axis, hidden.hair_contrast(rgba[..., :3], hair))[:, None]
+        if g - 1 in stripes and g > 0:
+            c = (c + stripes[g - 1].at(P[on], N[on], weld, proj, mats, vc, known & (share.argmax(1) == g))).clip(0, 1)
         fill[on] += s[on, g, None] * c
     tw = tw * (1 - is_glare(tc, fill, N[:, 2]))
+    gone = np.zeros((1, 1), bool) if solid is None else solid & (rgba[..., 3] < 0.5)
+    if mats is not None and gone.any():               # the cut round a hand must not show on the hip or the sleeve
+        far = ndimage.distance_transform_edt(~gone)[..., None] / (HAND_FADE * mats.height)
+        tw = tw * bilinear(far.clip(0, 1).astype(np.float32), proj.px(P))[:, 0]
     col = tw[:, None] * tc + (1 - tw[:, None]) * fill
     chroma = np.full(len(P), CHROMA)
     if parts is not None:
         soft = ndimage.gaussian_filter((parts == HAIR).astype(np.float32), 1.0)[..., None]
         in_hair = tw * bilinear(soft, proj.px(P))[:, 0] + (1 - tw) * (s[:, 0] if stats["materials"] else 0)
         chroma += in_hair * (HAIR_CHROMA - CHROMA)
+        soft = ndimage.gaussian_filter(np.isin(parts, hidden.SKIN_PARTS).astype(np.float32), 1.0)[..., None]
+        bare = [g + 1 for g in range(share.shape[1] - 1) if mats is not None and mats.skin[g]]
+        in_skin = tw * bilinear(soft, proj.px(P))[:, 0] + (1 - tw) * s[:, bare].sum(1)
+        # and the first pixels past its border: the glow of a leg under a hem falls on the cloth's edge
+        edge = ndimage.maximum_filter(np.isin(parts, hidden.SKIN_PARTS), 9).astype(np.float32)[..., None]
+        warm = (col[:, 0] >= col[:, 1]) & (col[:, 1] >= col[:, 2])
+        in_skin = np.maximum(in_skin, tw * warm * bilinear(edge, proj.px(P))[:, 0])
+        chroma += in_skin.clip(0, 1) * (skin_chroma(col) - CHROMA)
     tex = np.zeros((H, W, 3))
     tex[ok] = to_albedo(col.clip(0, 1), chroma[:, None])
     # 3. bleed into unused texels so mip-maps and seams do not pick up black

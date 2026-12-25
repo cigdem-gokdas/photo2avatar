@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from scipy import ndimage
-from scipy.spatial import cKDTree
+from scipy.spatial import Delaunay, cKDTree
 
 from .. import blender
 from ..post import BROWS, EAR_L, EAR_R, load_landmarks
@@ -167,7 +167,8 @@ def neck_column(V: np.ndarray, neck: np.ndarray) -> np.ndarray:
 
 def hand_skin(rgba: np.ndarray, parts: np.ndarray, pose: dict | None) -> np.ndarray:
     """The photo's skin colour nearest the hands: body skin along the forearms' lower halves (the hand itself
-    is often in shadow or against the clothes), else all body skin, else face skin."""
+    is often in shadow or against the clothes), else the hands' own lit part, else all body skin (which may be
+    tanned legs), else face skin."""
     ok = rgba[..., 3] > 0.9
     H, W = parts.shape[:2]
     if pose:
@@ -186,6 +187,18 @@ def hand_skin(rgba: np.ndarray, parts: np.ndarray, pose: dict | None) -> np.ndar
         m = near & ok & (parts == 2)
         if m.sum() > 100 and m.sum() > 0.6 * (near & ok).sum():                  # bare forearms, not sleeves
             return np.median(rgba[m][:, :3], 0), True
+        hand = np.zeros((H, W), bool)
+        for side in ("left", "right"):
+            w, i = pose.get(f"{side}_wrist"), pose.get(f"{side}_index")
+            if not w or not i or min(w[2], i[2]) < 0.5:
+                continue
+            a, b = np.array(w[:2]), np.array(i[:2])
+            hand |= np.hypot(xx - (a + b)[0] / 2, yy - (a + b)[1] / 2) < 0.9 * np.linalg.norm(b - a)
+        m = hand & ok & (parts == 2)
+        if m.sum() > 60:
+            px = rgba[m][:, :3]
+            lum = px.sum(1)
+            return np.median(px[lum >= np.median(lum)], 0), False
     for labels in ((2,), (3,)):
         m = ok & np.isin(parts, labels)
         if m.sum() > 200:
@@ -236,17 +249,37 @@ def template_hand_uv(tpl) -> np.ndarray:
     return d["body/uv"][hand[T].all(1)].reshape(-1, 2)
 
 
+WRIST_FADE = 0.06        # m past the wrist over which the hand's texture takes over from the arm's colour
+
+
+def template_wrist(tpl) -> tuple[np.ndarray, np.ndarray]:
+    """The template's triangles from the lower forearm to the fingertips: (UVs, distance past the wrist)."""
+    d = tpl.data
+    names = list(d["bones/names"])
+    V, T = d["body/verts"].astype(float), d["body/tris"]
+    along = np.full(len(V), -np.inf)
+    for side in ("Left", "Right"):
+        w, e = (d["bones/head"][names.index(side + b)].astype(float) for b in ("Hand", "ForeArm"))
+        u = (w - e) / np.linalg.norm(w - e)
+        near = np.linalg.norm(V - w - np.outer((V - w) @ u, u), axis=1) < 0.15
+        along = np.where(near & (V[:, 0] * np.sign(w[0]) > 0), np.maximum(along, (V - w) @ u), along)
+    on = (along[T] > -0.06).all(1)
+    return d["body/uv"][on].astype(float), along[T[on]]
+
+
 def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: Path, pose: dict | None = None,
-                 arm_albedo: np.ndarray | None = None, size: int = 1024, hand_uv: np.ndarray | None = None) -> list:
+                 arm_albedo: np.ndarray | None = None, size: int = 1024, hand_uv: np.ndarray | None = None,
+                 wrist: tuple | None = None) -> list:
     """MPFB's CC0 skin texture (for the template hands, which keep the template's UVs) tinted in linear light
     to the skin colour near the hands: the statue's bare forearms when the photo shows them, else the photo's
-    skin. Returns that colour."""
+    skin. wrist (template_wrist): fades the texture into that colour at the wrist. Returns that colour."""
     from PIL import Image
 
-    from ..post.texture import to_albedo
+    from ..post.texture import skin_chroma, to_albedo
+    from .texture import rasterize
 
     rgb, bare_forearm = hand_skin(rgba, parts, pose)
-    target = arm_albedo if bare_forearm and arm_albedo is not None else to_albedo(rgb[None])[0]
+    target = arm_albedo if bare_forearm and arm_albedo is not None else to_albedo(rgb, skin_chroma(rgb))
     lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)  # noqa: E731
     if Path(base_png).exists():
         base = np.asarray(Image.open(base_png).convert("RGB").resize((size, size), Image.LANCZOS), np.float64) / 255
@@ -258,14 +291,30 @@ def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: P
         ref = np.median(bl[size - 1 - px[:, 1], px[:, 0]], 0)
     else:
         ref = np.median(bl[bl.sum(-1) > 0.15], 0)
-    out = (bl * (lin(target) / np.maximum(ref, 1e-4))).clip(0, 1)
+    gain = np.tile(lin(target) / np.maximum(ref, 1e-4), (size, size, 1))
+    if wrist is not None:
+        # at the wrist the texture's own broad light and dark give way to the arm's plain colour, or the hand
+        # starts in a slightly different tone all round
+        uv3, along = wrist
+        tid, bary = rasterize(uv3, size)
+        on = tid >= 0
+        f = np.zeros((size, size))
+        f[on] = 1 - sstep(0.0, WRIST_FADE, np.einsum("ij,ij->i", bary[on], along[tid[on]]))
+        _, (iy, ix) = ndimage.distance_transform_edt(~on, return_indices=True)
+        f = f[iy, ix][..., None]
+        weight = ndimage.gaussian_filter(on.astype(float), size / 80)
+        broad = np.stack([ndimage.gaussian_filter(np.where(on, bl[..., c], 0), size / 80) for c in range(3)], -1)
+        broad = np.where(weight[..., None] > 0.02, broad / np.maximum(weight, 0.02)[..., None], ref)
+        gain = gain * (1 - f) + lin(target) / np.maximum(broad, 1e-4) * f
+    out = (bl * gain).clip(0, 1)
     out = np.where(out <= 0.0031308, out * 12.92, 1.055 * out ** (1 / 2.4) - 0.055)
     save_png(out, out_png)
     return target.round(4).tolist()
 
 
 def ear_flap(V: np.ndarray, N: np.ndarray, statue: trimesh.Trimesh, near: np.ndarray) -> np.ndarray:
-    """Of the `near` vertices, those on the ear itself: where the statue is thin, and a little way round."""
+    """Of the `near` vertices, those on the ear itself: where the statue is thin, a little way round, and what
+    the thin rim encloses (the ear's hollow, which is as deep as the skull behind it)."""
     i = np.nonzero(near)[0]
     out = np.zeros(len(V), bool)
     if not len(i):
@@ -275,6 +324,9 @@ def ear_flap(V: np.ndarray, N: np.ndarray, statue: trimesh.Trimesh, near: np.nda
     thin = i[ray[np.linalg.norm(loc - o[ray], axis=1) < 0.015]]
     if len(thin):
         out[i] = cKDTree(V[thin]).query(V[i])[0] < 0.005
+        side = V[thin][:, [2, 1]]                              # seen from the side
+        if len(thin) > 10 and np.linalg.matrix_rank(side - side.mean(0)) == 2:
+            out[i] |= (Delaunay(side).find_simplex(V[i][:, [2, 1]]) >= 0) & (N[i, 0] * np.sign(V[i, 0]) > -0.5)
     return out
 
 
@@ -315,7 +367,6 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     X, T = f.verts["body"], tpl.data["body/tris"]
     head = trimesh.Trimesh(X, T[reg["keep"][T].all(1)], process=False)
     c, d, t = trimesh.proximity.closest_point(head, V)
-    near = smoothstep(0.018, 0.01, d)
     w = smoothstep(0.012, 0.005, d) * (np.einsum("ij,ij->i", N, head.face_normals[t]) > 0.2)
     ears, cx = lm[[EAR_L, EAR_R]], float(lm[[EAR_L, EAR_R], 0].mean())
     brow = float(np.nanmean(lm[BROWS, 1]))
@@ -327,7 +378,7 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
             on_ear = ((V[:, 0] - ear[0]) * side > 0.002) & (V[:, 1] < ear[1] + 0.045)
             on_ear &= mine & (V[:, 1] > ear[1] - 0.03) & (np.abs(V[:, 2] - ear[2] + 0.025) < 0.045)
             on_ear = ear_flap(V, N, statue, on_ear)
-            w[on_ear] = near[on_ear]                            # its folds face every way
+            w[on_ear] = 1                                       # its folds face every way
             ok = (V[:, 1] < ear[1]) | on_ear
         else:
             ok = V[:, 1] < brow
@@ -451,7 +502,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         hands["skin_rgb"] = hand_texture(rgba, np.asarray(Image.open(prep_dir / "parts.png")),
                                          tpl.mpfb_data / "skins" / HAND_SKIN, work / "hands.png",
                                          pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints),
-                                         hand_uv=template_hand_uv(tpl))
+                                         hand_uv=template_hand_uv(tpl), wrist=template_wrist(tpl))
     shoes = None
     shoe_rgb = shoe_colour(rgba, np.asarray(Image.open(prep_dir / "parts.png"))) if full else None
     asset = tpl.mpfb_data / "clothes" / SHOE_ASSET

@@ -30,7 +30,7 @@ SAME_SKIN = 18.0             # ... and skin, whose shade varies most, up to this
 SKIN_PARTS = (2, 3)
 ODD_SHARE = 0.4              # a group with this small a share of another's rows may be its cloth in odd light
 SHADOW_TINT = 0.06           # chromaticity distance up to which a darker group is another's cloth in shadow
-SEED_MARGIN = 0.9            # row vote needed to fix a point's material; closer to a border the surface decides
+SEED_MARGIN = 0.97           # row vote needed to fix a point's material; closer to a border the surface decides
 CREASE_COST = 25.0           # how much longer a step across a sharp concave crease counts
 CREASE_ANGLE = (0.2, 0.9)    # rad: a concave bend starts to count, counts fully
 OFFSET_REACH = (0.06, 0.15)  # m over which the visible edge's own shade fades into the plain colour: cloth, skin
@@ -130,6 +130,9 @@ class Materials:
     tracks: list
     ids: np.ndarray              # (H, W) track of each pixel, extended to the nearest one outside the person
     height: float                # the person's height in pixels
+    arms: list = field(default_factory=list)     # (pixels, half width) of each forearm
+    hands: np.ndarray | None = None              # the hands' pixels; ids there is the body behind them
+    behind: np.ndarray | None = None             # ids with the body behind the forearms too
 
     def votes(self, uv: np.ndarray) -> np.ndarray:
         """(points, K) share of each material at pixel positions: the row's left and right materials, blended
@@ -224,7 +227,309 @@ def group_pieces(lab: np.ndarray, size: np.ndarray, bare: np.ndarray, tint: np.n
     return of, groups
 
 
-def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray) -> Materials | None:
+HAND_FROM = 0.14             # of the forearm's length past the wrist: the hand (replaced later) starts
+
+
+def part_arms(solid: np.ndarray, pose: dict | None) -> tuple[np.ndarray, list, np.ndarray]:
+    """(the person's mask with a thin cut round each forearm and without the hands, [(forearm's pixels, its half
+    width)], the hands' pixels). An arm hanging against the body is one stretch with it in the photo's rows, and
+    its cuff took the colour of the skirt beside it."""
+    hands = np.zeros(solid.shape, bool)
+    if not pose:
+        return solid, [], hands
+    out, arms = solid.copy(), []
+    H, W = solid.shape
+    yy, xx = np.mgrid[0:H, 0:W]
+    for side in ("left", "right"):
+        e, w, i = (pose.get(f"{side}_{k}") for k in ("elbow", "wrist", "index"))
+        if not e or not w or min(e[2], w[2]) < 0.5:
+            continue
+        e, w = np.array(e[:2]), np.array(w[:2])
+        n = max(float(np.linalg.norm(w - e)), 1.0)
+        # the forearm's half width where it hangs free
+        half = []
+        for f in np.linspace(0, 0.9, 19):
+            x, y = np.round(e + f * (w - e)).astype(int)
+            if not (0 <= y < H and 0 <= x < W and solid[y, x]):
+                continue
+            a = x - int(np.argmin(solid[y, :x + 1][::-1])) if not solid[y, :x + 1].all() else 0
+            b = x + int(np.argmin(solid[y, x:])) if not solid[y, x:].all() else W
+            if b - a < 0.6 * n:
+                half.append((b - a) / 2)
+        r = 1.15 * float(np.median(half)) if half else 0.2 * n
+        end = w + 0.75 * (w - e) if not i else np.array(i[:2]) + 0.9 * (np.array(i[:2]) - w)
+        d = []
+        for a, b in ((e, w), (w, end)):
+            ab = b - a
+            t = (((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / max(float(ab @ ab), 1.0)).clip(0, 1)
+            d.append(np.hypot(xx - a[0] - t * ab[0], yy - a[1] - t * ab[1]))
+        # the arm's own end reaches a little past the wrist, under the new hand
+        past = (xx - w[0]) * (w - e)[0] + (yy - w[1]) * (w - e)[1] > HAND_FROM * n * n
+        hand = (d[1] < max(r, 0.24 * n) + 2.5) & past
+        out[(d[0] > r) & (d[0] < r + 2.5) & ~past & (yy > e[1] + 0.15 * (w[1] - e[1]))] = False
+        out[hand] = False
+        hands |= hand
+        arms.append(((d[0] <= r) & ~past & solid, r))
+    return out, arms, hands
+
+
+SPOT_HEIGHT = 0.05           # share of the person's height up to which an odd spot on the outline is mended
+SPOT_STEP = 7.0              # how far (Lab, light down-weighted) its colour is from the cloth's
+
+
+def mend_outline(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray, pose: dict | None = None) -> np.ndarray:
+    """Copy of the photo without small odd spots on the outline of plain cloth (a tear, something behind that
+    the cut-out took along): the statue's side stretches whatever lies on the outline into a large patch."""
+    mats = read_materials(rgba, parts, solid, pose)
+    if mats is None:
+        return rgba
+    out = rgba
+    lab = to_lab(rgba[..., :3])
+    person = rgba[..., 3] > 0.5
+    depth = ndimage.distance_transform_edt(solid)
+    tall = SPOT_HEIGHT * mats.height
+    for t, rows in zip(mats.tracks, mats.rows, strict=True):
+        n = len(t.a)
+        if n < tall:
+            continue
+        rows = rows.copy()                                      # a short run between two of the same is a spot
+        for r in rows:
+            cuts = [0, *(np.nonzero(np.diff(r))[0] + 1), n]
+            for i0, i1 in zip(cuts[1:-2], cuts[2:-1], strict=True):
+                if i1 - i0 < tall and r[i0 - 1] == r[i1]:
+                    r[i0:i1] = r[i0 - 1]
+        mask, goal = np.zeros(person.shape, bool), np.zeros(person.shape, int)
+        for i, (a, b) in enumerate(zip(t.a, t.b, strict=True)):
+            m = (a + b) // 2
+            mask[t.y0 + i, a:b] = True
+            goal[t.y0 + i, a:m], goal[t.y0 + i, m:b] = rows[0, i], rows[1, i]
+        ref = to_lab(mats.colour)[goal]
+        gap = np.linalg.norm(lab - ref, axis=2)
+        cloth = mask & person & ~mats.skin[goal] & (parts != HAIR_PART)
+        for g in np.unique(goal[cloth]):
+            of = cloth & (goal == g)
+            if of.sum() < 200 or np.percentile(gap[of], 70) > 0.6 * SPOT_STEP:
+                continue                                        # striped or printed cloth
+            spots, count = ndimage.label(of & (gap > SPOT_STEP) & (depth > 1.5))
+            for k, box in enumerate(ndimage.find_objects(spots)):
+                spot = spots[box] == k + 1
+                ys, xs = box
+                across = t.b[ys.start - t.y0] - t.a[ys.start - t.y0]
+                if spot.sum() < 6 or max(spot.shape) > tall or depth[box][spot].min() > 4:
+                    continue
+                if spot.shape[1] > 0.6 * across:                # a band round the limb belongs there
+                    continue
+                y0, y1 = max(ys.start - t.y0 - int(tall / 2), 0), min(ys.stop - t.y0 + int(tall / 2), n)
+                left = (xs.start + xs.stop) / 2 < (t.a[ys.start - t.y0] + t.b[ys.start - t.y0]) / 2
+                if (rows[0 if left else 1, y0:y1] != g).any() or y0 == 0 or y1 == n:
+                    continue                                    # next to another garment: its edge
+                if out is rgba:
+                    out = rgba.copy()
+                hole = np.zeros(person.shape, bool)
+                hole[box] = spot
+                hole = ndimage.binary_dilation(hole, iterations=3) & mask
+                good = of & ~hole & (gap < SPOT_STEP) & (depth > 2)
+                _, (iy, ix) = ndimage.distance_transform_edt(~good, return_indices=True)
+                out[hole, :3] = rgba[iy[hole], ix[hole], :3]
+    return out
+
+
+STRIPE_SHARE = 0.55          # of a patch's contrast that must run straight down for it to count as striped
+STRIPE_CONTRAST = 0.05       # least spread of brightness between the stripes
+STRIPE_REPEAT = 0.5          # least correlation of the stripes with themselves one repeat further
+
+
+def sleeves_up(ts: list[Track], ids: np.ndarray) -> tuple[list[Track], np.ndarray]:
+    """Tracks for a pattern that runs down a garment: where a stretch splits into torso and arms, these go on
+    upwards through it, the torso as wide as at the armpits and the arms outside it, so that the pattern does
+    not start afresh at the armpits but meets the sleeves in a line up to the shoulder."""
+    ts = [Track(t.y0, list(t.a), list(t.b)) for t in ts]
+    ids = ids.copy()
+    least = 0.05 * (max(t.y0 + len(t.a) for t in ts) - min(t.y0 for t in ts))      # not the tips of a shoe
+    for u in sorted(range(len(ts)), key=lambda k: -(ts[k].y0 + len(ts[k].a))):
+        top = ts[u]
+        end = top.y0 + len(top.a)
+        kids = [k for k, t in enumerate(ts) if k != u and len(t.a) > least and t.y0 == end and t.a[0] < top.b[-1]
+                and t.b[0] > top.a[-1]]
+        if not 2 <= len(kids) <= 3:
+            continue
+        width = [ts[k].b[0] - ts[k].a[0] for k in kids]
+        body = kids[int(np.argmax(width))]
+        if any(1.8 * w > max(width) for k, w in zip(kids, width, strict=True) if k != body):
+            continue                                            # two legs, not a torso and its arms
+        a0, b0 = ts[body].a[0], ts[body].b[0]
+        whole = ids == u
+        xx = np.arange(ids.shape[1])[None]
+        for k in kids:
+            left = ts[k].b[0] <= a0
+            if k == body:
+                ids[whole & (xx >= a0) & (xx < b0)] = k
+                more = [(max(a, a0), min(b, b0)) for a, b in zip(top.a, top.b, strict=True)]
+            else:
+                ids[whole & ((xx < a0) if left else (xx >= b0))] = k
+                more = [(a, a0) if left else (b0, b) for a, b in zip(top.a, top.b, strict=True)]
+            more = [(a, max(b, a + 1)) for a, b in more]
+            ts[k] = Track(top.y0, [a for a, _ in more] + ts[k].a, [b for _, b in more] + ts[k].b)
+        for k in range(len(ts)):                                # an outer side without an arm
+            if k == u:
+                ids[ids == u] = body
+        ts[u] = Track(end)
+    return ts, ids
+
+
+@dataclass
+class Stripes:
+    """Vertical stripes of a garment: one repeat's colours relative to the garment's plain colour."""
+    profile: np.ndarray          # (samples, 3)
+    period: float                # pixels
+
+    def at(self, P: np.ndarray, N: np.ndarray, mesh: trimesh.Trimesh, proj, mats: Materials, vc: np.ndarray,
+           known: np.ndarray) -> np.ndarray:
+        """(points, 3) colour offsets at surface points: the stripes go on round each limb about its own axis,
+        with a whole number of repeats, shifted to meet the ones the photo shows at the front."""
+        V = np.asarray(mesh.vertices)
+        limbs, ids = sleeves_up(mats.tracks, mats.ids)
+        H, W = ids.shape
+
+        def place(Q):
+            uv = proj.px(Q)
+            iy, ix = np.round(uv[:, 1]).astype(int).clip(0, H - 1), np.round(uv[:, 0]).astype(int).clip(0, W - 1)
+            return uv, ids[iy, ix]
+
+        uvV, limbV = place(V)
+        uvP, limbP = place(P)
+        scale = np.ptp(uvV[:, 0]) / max(np.ptp(V[:, 0]), 1e-6)       # pixels per metre
+        out = np.zeros((len(P), 3))
+        lum = np.array([0.2126, 0.7152, 0.0722])
+        m = len(self.profile)
+        for k in np.unique(limbP):
+            t = limbs[k]
+            a, b = np.array(t.a, float), np.array(t.b, float)
+            soft = max(0.02 * mats.height, 1.0)
+            mid = ndimage.gaussian_filter1d((a + b) / 2, soft, mode="nearest")
+            of = limbV == k
+            if of.sum() < 30:
+                continue
+            rows = (uvV[of, 1] - t.y0).clip(0, len(a) - 1)
+            # depth of the axis and half the depth, by height
+            grid = np.linspace(0, len(a) - 1, max(int(len(a) / soft), 2))
+            mid_z, half_z = np.zeros(len(grid)), np.zeros(len(grid))
+            for g, y in enumerate(grid):
+                z = V[of, 2][np.argsort(np.abs(rows - y))[:max(30, int(of.sum() / len(grid)))]]
+                lo, hi = np.percentile(z, [3, 97])
+                mid_z[g], half_z[g] = (lo + hi) / 2, max((hi - lo) / 2, 1e-3)
+            half_x = float(np.median(b - a)) / 2 / scale
+            hz = float(np.median(half_z))
+            # arc length round an ellipse of the limb's width and depth, so repeats keep their width
+            ang = np.linspace(-np.pi, np.pi, 721)
+            step = np.hypot(half_x * np.cos(ang), hz * np.sin(ang))
+            arc = np.r_[0, np.cumsum((step[1:] + step[:-1]) / 2)]
+            count = max(round(float(arc[-1]) * (ang[1] - ang[0]) * scale / self.period), 1)
+            arc = arc / arc[-1]
+
+            def turn(Q, uv, t=t, mid=mid, grid=grid, mid_z=mid_z, half_z=half_z, a=a, b=b, arc=arc, ang=ang):
+                y = (uv[:, 1] - t.y0).clip(0, len(mid) - 1)
+                i = y.astype(int)
+                dx = (uv[:, 0] - mid[i]) / np.maximum((b - a)[i] / 2, 1)
+                dz = (Q[:, 2] - np.interp(y, grid, mid_z)) / np.interp(y, grid, half_z)
+                return np.interp(np.arctan2(dx, dz), ang, arc)
+
+            near = np.nonzero(of & known & (mesh.vertex_normals[:, 2] < 0.75))[0]
+            shift = 0.0
+            if len(near) > 40:
+                u = turn(V[near], uvV[near]) * count
+                seen = vc[near] @ lum
+                fits = []
+                for q in range(24):
+                    x = self.profile[((u + q / 24) % 1 * m).astype(int) % m] @ lum
+                    fits.append(float(((x - x.mean()) * (seen - seen.mean())).mean()))
+                shift = int(np.argmax(fits)) / 24
+            sel = limbP == k
+            x = (turn(P[sel], uvP[sel]) * count + shift) % 1 * m
+            i, f = x.astype(int) % m, (x % 1)[:, None]
+            out[sel] = self.profile[i] * (1 - f) + self.profile[(i + 1) % m] * f
+        flat = np.abs(N[:, 1])                                       # a shoulder's top: stripes run over it
+        return out * (1 - ((flat - 0.85) / 0.12).clip(0, 1))[:, None]
+
+
+def find_stripes(rgba: np.ndarray, parts: np.ndarray, mats: Materials) -> dict[int, Stripes]:
+    """Garments with vertical stripes, by material index. Only stripes: a print or a logo says nothing about
+    the back, but stripes go all the way round."""
+    lum = rgba[..., :3] @ np.array([0.2126, 0.7152, 0.0722], rgba.dtype)
+    clear = (rgba[..., 3] > 0.9) & ~np.isin(parts, (*SKIN_PARTS, HAIR_PART, 0))
+    high = int(0.05 * mats.height)
+    best: dict[int, tuple[float, Stripes]] = {}
+    for t, rows in zip(mats.tracks, mats.rows, strict=True):
+        wide = int(min(0.45 * np.median(np.subtract(t.b, t.a)), 0.25 * mats.height))
+        if wide < 40:
+            continue
+        for i in range(0, len(t.a) - high, max(high // 3, 1)):
+            g = rows[0, i]
+            if g != rows[1, i] or g != rows[0, i + high] or mats.skin[g]:
+                continue
+            y = t.y0 + i
+            for x in range(t.a[i], t.b[i] - wide, max(wide // 4, 1)):
+                if not clear[y:y + high, x:x + wide].all():
+                    continue
+                patch, L = rgba[y:y + high, x:x + wide, :3], lum[y:y + high, x:x + wide]
+                for slant in np.linspace(-0.2, 0.2, 9):              # stripes lean a little with the body
+                    off = np.round((np.arange(high) - high / 2) * slant).astype(int)
+                    cut = int(np.abs(off).max())
+                    col = np.arange(cut, wide - cut)[None] + off[:, None]
+                    sheared = np.take_along_axis(L, col, 1)
+                    line = sheared.mean(0)
+                    line = line - np.polyval(np.polyfit(np.arange(len(line)), line, 2), np.arange(len(line)))
+                    share = line.var() / max(sheared.var(), 1e-9)
+                    if share < STRIPE_SHARE or line.std() < STRIPE_CONTRAST:
+                        continue
+                    n = len(line)
+                    cor = np.array([np.corrcoef(line[:-s], line[s:])[0, 1] for s in range(4, n // 2)])
+                    peaks = [s for s in range(1, len(cor) - 1) if cor[s] >= max(cor[s - 1], cor[s + 1], STRIPE_REPEAT)]
+                    if not peaks:
+                        continue
+                    # the first good repeat, not a multiple of it
+                    top = max(cor[s] for s in peaks)
+                    s = next(s for s in peaks if cor[s] > 0.85 * top)
+                    score = share * cor[s]
+                    if g in best and best[g][0] >= score:
+                        continue
+                    before, at, after = cor[s - 1], cor[s], cor[s + 1]
+                    period = s + 4 + 0.5 * (before - after) / min(before - 2 * at + after, -1e-9)
+                    rgb = np.take_along_axis(patch, col[..., None], 1).mean(0)
+                    m = 48
+                    pos = (np.arange(n) / period % 1) * m
+                    prof = np.stack([[np.average(rgb[:, ch], weights=np.exp(
+                        -(((pos - q + m / 2) % m - m / 2) / (0.35 * m / period)) ** 2) + 1e-9)
+                        for q in range(m)] for ch in range(3)], 1)
+                    best[g] = score, Stripes(prof - prof.mean(0), float(period))
+    return {int(g): s for g, (_, s) in best.items()}
+
+
+def one_garment(mats: Materials, stripes: dict[int, Stripes]) -> None:
+    """Pieces of a striped garment whose outline happens to run along one of its stripes were read as a
+    material of their own (a magenta sleeve): give them back to the garment (in place)."""
+    for g, s in stripes.items():
+        span = np.concatenate([t.y0 + np.nonzero(r == g)[1] for t, r in zip(mats.tracks, mats.rows, strict=True)])
+        own = to_lab((mats.colour[g] + s.profile).clip(0, 1))
+        for k in range(len(mats.colour)):
+            c = to_lab(mats.colour[k])
+            if k == g or mats.skin[k] or np.linalg.norm(own - c, axis=1).min() > SAME_MATERIAL or np.linalg.norm(
+                    to_lab(mats.colour[g]) - c) > 3 * SAME_MATERIAL:
+                continue
+            for t, rows in zip(mats.tracks, mats.rows, strict=True):
+                for r in rows:
+                    cuts = [0, *(np.nonzero(np.diff(r))[0] + 1), len(r)]
+                    for i0, i1 in zip(cuts[:-1], cuts[1:], strict=True):
+                        # only as low as the garment: not black socks too
+                        if r[i0] != k or t.y0 + i0 < span.min() or t.y0 + i1 - 1 > span.max():
+                            continue
+                        # its shadow just under the hem lies on the garment below
+                        under = i0 > 0 and i1 < len(r) and r[i0 - 1] == g and i1 - i0 < SPOT_HEIGHT * mats.height
+                        r[i0:i1] = r[i1] if under else g
+
+
+def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray,
+                   pose: dict | None = None) -> Materials | None:
     """Materials of the person (everything but hair) from the colours along the outline of each limb.
     solid: the person's mask; where rgba is transparent inside it (hands taken out) the colours are not read."""
     rows = np.nonzero(solid.any(1))[0]
@@ -233,7 +538,8 @@ def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray) -> Ma
     height = float(np.ptp(rows) + 1)
     h = max(int(round(WINDOW * height)), 4)
     skip = ndimage.binary_dilation(parts == HAIR_PART, iterations=3) | (rgba[..., 3] < 0.5)
-    ts, ids = tracks(solid)
+    cut, arms, hands = part_arms(solid, pose)
+    ts, ids = tracks(cut)
     skin = np.isin(parts, SKIN_PARTS).astype(float)[..., None]
     pieces, where, bare = [], [], []             # (lab, rgb, rows) medians; (track, side, i0, i1); share of skin
     for k, t in enumerate(ts):
@@ -270,7 +576,17 @@ def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray) -> Ma
                 other = mat[k][1 - side]
                 mat[k][side] = np.where(other >= 0, other, big)
     _, (iy, ix) = ndimage.distance_transform_edt(ids < 0, return_indices=True)
-    return Materials(colour, is_skin, mat, ts, ids[iy, ix], height)
+    whole = behind = ids[iy, ix]
+    if hands.any():
+        forearm = np.any([a for a, _ in arms], axis=0)
+        inside = np.bincount(ids[ids >= 0], weights=forearm[ids >= 0], minlength=len(ts))
+        of_arm = inside > 0.5 * np.maximum(np.bincount(ids[ids >= 0], minlength=len(ts)), 1)
+        body = (ids >= 0) & ~of_arm[ids.clip(0)]
+        if body.any():
+            _, (iy, ix) = ndimage.distance_transform_edt(~body, return_indices=True)
+            whole = np.where(hands, ids[iy, ix], whole)
+            behind = np.where(forearm, ids[iy, ix], whole)
+    return Materials(colour, is_skin, mat, ts, whole, height, arms, hands, behind)
 
 
 def shown_near(mats: Materials, y: np.ndarray, reach: float = 0.04) -> np.ndarray:
