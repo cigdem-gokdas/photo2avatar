@@ -48,8 +48,7 @@ def skin_material(tex_path):
     t = nt.nodes.new("ShaderNodeTexImage")
     t.image = image(tex_path)
     nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-    bsdf.inputs["Roughness"].default_value = 0.62
-    bsdf.inputs["Specular IOR Level"].default_value = 0.35
+    gloss(bsdf, *SKIN_GLOSS)
     return m
 
 
@@ -73,14 +72,21 @@ def shell_weights(P, w):
 NO_HEAT = ("Hand", "Eye", "Orbicularis", "Jaw", "HeadTop_End", "Toe_End", "Breast", "Buttock")
 
 
+SKIN_GLOSS = (0.62, 0.35)       # roughness, specular
+
+
+def gloss(bsdf, roughness, specular):
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Specular IOR Level"].default_value = specular
+
+
 def matte(o):
     """Cloth and hair without gloss: the statue's texture already holds the photo's highlights, and a viewer's
     rim light (TalkingHead's is strong) laid a white sheen over dark hair and clothes."""
     for m in o.data.materials:
         bsdf = m.node_tree.nodes.get("Principled BSDF") if m and m.use_nodes else None
         if bsdf:
-            bsdf.inputs["Roughness"].default_value = 1.0
-            bsdf.inputs["Specular IOR Level"].default_value = 0.1
+            gloss(bsdf, 1.0, 0.1)
 
 
 def heat_weights(shell, rig, sides=("Left", "Right")):
@@ -927,6 +933,10 @@ def follow_face(shell, body, hair_npy):
     skin.data = sm.copy()
     skin.name = skin.data.name = "outfit_face"
     bpy.context.scene.collection.objects.link(skin)
+    # as glossy as the template face it touches: matt, it showed as a jagged line across the forehead
+    for i, m in enumerate(skin.data.materials):
+        skin.data.materials[i] = m = m.copy()
+        gloss(m.node_tree.nodes["Principled BSDF"], *SKIN_GLOSS)
     fv = [list(q.vertices) for q in sm.polygons]
     part = np.array([moved[q].any() for q in fv])
     import bmesh

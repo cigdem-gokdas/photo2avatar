@@ -385,4 +385,5 @@ itself and the skin below it count, so sideburns stay.
   outline there. Slicing the arm there did not work: the slivers it left made the bone heat solve fail for a
   whole body, silently, so an empty solve is an error now. Legs are sliced at the shoe, after the weights
   are made; wide trouser legs get a tilted hem that clears the shoe.
-- Clothes and hair are matt: rim light laid a white sheen over them.
+- Clothes and hair are matt: rim light laid a white sheen over them. The strip of statue skin round the face
+  keeps the face's gloss, or it shows as a jagged line across the forehead.

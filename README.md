@@ -136,6 +136,9 @@ cd scripts/talkinghead_check && npm install && npx playwright install chromium
 node run.mjs ../../out/selfie/avatar.glb shot.png    # prints {"ok": true, ...}: loaded, lip-syncs, blinks
 ```
 
+`node scripts/face_sheet/run.mjs avatar.glb outdir` takes close-ups of blinks, visemes and expressions in the same light
+(uses the install above); cracks and seams show there first.
+
 Known limits: lighting baked into the photo stays in the texture (bright photos look washed out under
 TalkingHead's lights). In a bust the arms are part of the clothes and do not follow hand gestures; a
 full-body photo gives moving arms and legs (below).

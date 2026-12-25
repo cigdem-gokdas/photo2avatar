@@ -65,6 +65,7 @@ for (let f = 0; f < FRAMES; f++) {
         const g = k => m.morphTargetInfluences[d[k]] ?? 0;
         o = Math.max(o, g("jawOpen"), g("viseme_aa")); b = Math.max(b, g("eyeBlinkLeft")); });
       return [+o.toFixed(3), +b.toFixed(3)]; }));
+    await pages[i].bringToFront();                       // a tab in the background is not painted
     await pages[i].screenshot({ clip: { x: 0, y: 130, width: 400, height: 400 }, path: `${outDir}/${name}_${String(f).padStart(3, "0")}.png` });
   }
 }
