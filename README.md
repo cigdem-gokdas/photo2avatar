@@ -6,21 +6,22 @@
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/cigdem-gokdas/photo2avatar/blob/main/notebooks/colab.ipynb)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![Three avatars talking in TalkingHead](examples/talking.gif)
+![Three avatars talking](examples/talking.gif)
 
 ![Photo and avatar side by side](examples/before_after.jpg)
 
-*Synthetic input photos (left of each pair) and the avatars built from them, talking in TalkingHead.*
+*Synthetic input photos (left of each pair) and the avatars built from them, talking in photo2avatar's own player.*
 
-> Status: early development. `build` goes from one photo to a GLB that talks and blinks in TalkingHead,
+> Status: early development. `build` goes from one photo to a GLB that talks, blinks and moves,
 > `view` shows it talking in Turkish or English, and a Claude Code plugin drives both.
 
 Open image-to-3D models (TripoSG, Hunyuan3D, TRELLIS) produce a good-looking *statue*: no skeleton,
 no facial expressions, no way to speak. photo2avatar turns that statue into an avatar you can use:
 
-- Mixamo-named skeleton with `LeftEye` / `RightEye` bones
-- 52 ARKit blendshapes + 15 Oculus visemes
-- a GLB that loads straight into [TalkingHead](https://github.com/met4citizen/TalkingHead) and speaks with lip sync
+- a skeleton of our own, fitted to the person, with fingers and eyes (Mixamo bone names)
+- 52 ARKit face shapes + 15 mouth shapes for speech
+- ten motions inside the file: breathing, nod, wave, a full turn, OK, thumbs up, shrug, namaste ...
+- a small web player of our own: lip sync in Turkish and English, blinks, gaze, moods (needs only three.js)
 
 ```bash
 git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
@@ -59,7 +60,7 @@ Works on Linux and on Windows through WSL2. No GPU? [Colab](#no-big-gpu) or `--w
    ```bash
    uv run photo2avatar view out/me          # http://127.0.0.1:8765/ : type a sentence, try the motions
    ```
-6. **Use it:** `out/me/avatar.glb` is one ordinary file for TalkingHead, three.js, Blender or a game engine.
+6. **Use it:** `out/me/avatar.glb` is one ordinary file for our [player](#player), three.js, Blender or a game engine.
    After updating the code, `uv run python scripts/rebuild.py out/me` redoes texture and rig in about a
    minute and keeps the shape.
 
@@ -89,8 +90,9 @@ size. This is an engineering note, not legal advice.
 
 Other models and assets: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter (Apache-2.0),
 MakeHuman / MPFB assets (CC0: the template body, skin, eyes, and the `shoes05` sneaker; MakeHuman clothes
-released as CC0 in 2020 by Data Collection AB, Joel Palmius and Jonas Hauquier), TalkingHead's MPFB rig and
-weights (CC0, by Mika Suominen; its bone axis table is read from the MIT-licensed add-on), glTF-Transform for compression (MIT, run with `npx`).
+released as CC0 in 2020 by Data Collection AB, Joel Palmius and Jonas Hauquier), glTF-Transform for compression
+(MIT, run with `npx`), three.js in the web player (MIT). The skeleton, its skin weights, the motions, the lip sync
+and the player are photo2avatar's own.
 
 ## Photo preparation
 
@@ -140,11 +142,11 @@ photo2avatar build selfie.jpg      # ... -> out/selfie/avatar.glb
 | ![talking](examples/avatar/ayla_talking.jpg) | ![talking](examples/avatar/deniz_talking.jpg) | ![talking](examples/avatar/kerem_talking.jpg) |
 |---|---|---|
 
-*Mid-sentence in TalkingHead (headless check, lip sync from word timings).*
+*Mid-sentence in the player.*
 
 A generated statue has no mouth to open and no eyelids to close, so the face comes from a template:
-an MPFB human (CC0) with TalkingHead's rig, eyes, teeth, tongue, eyelashes, 52 ARKit and 15 Oculus viseme
-shape keys.
+an MPFB human (CC0) with eyes, teeth, tongue, eyelashes, 52 ARKit and 15 Oculus viseme shape keys, on our own
+skeleton.
 
 1. **Fit**: MediaPipe finds the same 478 points on clay renders of the template and of the statue. A
    similarity transform, a smooth landmark warp and a membrane-regularised surface fit put the template's
@@ -155,47 +157,46 @@ shape keys.
 3. **Texture**: the template's head gets its own UV layout (the face takes about half of it) and reads its
    colours off the statue; eyelids take the surrounding skin tone, the mouth inside is dark, the iris
    texture is the MPFB one closest to the photo's iris colour.
-4. **Skeleton**: bones go to the fitted positions with Mixamo/Ready Player Me axes (TalkingHead sets
-   absolute bone rotations); hair and clothes are skinned to head, neck and upper spine, copying the
-   template's weights where the two meet. The avatar is a bust on a full skeleton: two tiny triangles on the
-   toes keep players that stand the lowest point on the floor from sinking it.
+4. **Skeleton** (`photo2avatar/blender/skeleton.py`): 67 bones, placed on the joints of the MakeHuman base mesh and
+   moved to the fitted positions. One rule sets how they face: trunk and legs to the front, feet up, arms and
+   fingers to the palm's side. Skin weights start from Blender's bone heat and are then settled where we know
+   better: the face belongs to the head alone, the hand starts at the wrist, a finger is moved only by its own
+   bones. Hair and clothes are skinned to head, neck and upper spine, copying the template's weights where the
+   two meet. A bust stands on a full skeleton too: two tiny triangles on the toes mark the floor for players that
+   look for the lowest point.
 5. **Compression**: meshopt geometry and WebP textures with glTF-Transform, about 3 MB.
 
-Check an avatar the way the acceptance test does (headless Chromium, needs Node.js):
+Check an avatar in headless Chromium (needs Node.js): it loads, talks, blinks, and every motion keeps the skin
+whole, the feet on the floor and the hands attached.
 
 ```bash
-cd scripts/talkinghead_check && npm install && npx playwright install chromium
-node run.mjs ../../out/selfie/avatar.glb shot.png    # prints {"ok": true, ...}: loaded, lip-syncs, blinks
+cd scripts/player_check && npm install && npx playwright install chromium
+node run.mjs ../../out/selfie/avatar.glb shots       # prints {"ok": true, ...} and writes a picture per motion
 ```
 
-`node scripts/face_sheet/run.mjs avatar.glb outdir` takes close-ups of blinks, visemes and expressions in the same light
-(uses the install above); cracks and seams show there first.
+`node scripts/face_sheet/run.mjs avatar.glb outdir` takes close-ups of blinks, mouth shapes and expressions
+(uses the install above); cracks and seams show there first. `scripts/threejs_check` looks at the same file in
+plain three.js, without our player.
 
-Known limits: lighting baked into the photo stays in the texture (bright photos look washed out under
-TalkingHead's lights). In a bust the arms are part of the clothes and do not follow hand gestures; a
-full-body photo gives moving arms and legs (below).
+Known limits: lighting baked into the photo stays in the texture (bright photos look washed out). In a
+bust the arms are part of the clothes and do not move; a full-body photo gives moving arms and legs (below).
 
 ## Full body (first version)
 
-A head-to-toe photo (arms a little away from the sides works best) gives a full-body avatar that takes
-TalkingHead's standing poses and plays its gestures (hand up, thumbs up, shrug, namaste):
+A head-to-toe photo (arms a little away from the sides works best) gives a full-body avatar that
+stands, turns and gestures:
 
-![Full-body photos and their avatars in TalkingHead: rest pose, hand up, shrug, namaste](examples/full_body.jpg)
+![Full-body photos and their avatars: standing, hand up, shrug, namaste](examples/full_body.jpg)
 
-*Synthetic head-to-toe photos and the avatars built from them, in TalkingHead's standing pose and gestures. The last photo is the hard case: arms against the body and hands on the skirt.*
-
-Check a full-body avatar in headless Chromium (`cd scripts/talkinghead_check && npm install && npx playwright install chromium`):
-`node run.mjs out/NAME/avatar.glb shot.png --full --hips <hips_y from avatar/rig.json> --body F` plays the rest pose and
-four gestures and reports skin stretch, feet on the floor and hands attached (plus a screenshot per pose).
-`scripts/threejs_check` is a second, TalkingHead-free check (Mixamo bones, ARKit and Oculus morphs, arm skinning) in plain three.js.
+*Synthetic head-to-toe photos and the avatars built from them. The last photo is the hard case: arms against the body and hands on the skirt.*
 
 - `prep` notices a standing person (taller than ~5.5 face heights), finds a face that is too small for the
   whole photo in a zoomed crop, and reads 33 body landmarks with MediaPipe Pose (Apache-2.0, downloaded on
   first use). It warns about hidden joints, raised arms and arms against the body.
 - The clean-up keeps the feet, and the mesh's own face is found in a zoomed clay render.
 - The rig puts each limb joint at the photo's x/y and the middle of the statue's cross-section in depth (feet
-  from the mesh itself), skins the statue with Blender's bone-heat weights, turns the arms and legs to the
-  A-pose TalkingHead's bone axes assume and makes that the rest pose. The face rig is the same as for busts.
+  from the mesh itself), skins the statue with Blender's bone-heat weights, turns the arms and legs to an
+  A-pose and makes that the rest pose. The face rig is the same as for busts.
 - Generated hands are mittens, often fused with a hip or the clothes, so they are cut off and replaced by the
   template's hands, with fingers, tinted to the skin of the forearms (or of the face and legs under sleeves).
   The photo's hands are kept out of the texture, and arm weights are held to each arm bone, so a hand that
@@ -205,12 +206,6 @@ four gestures and reports skin stretch, feet on the floor and hands attached (pl
   ankle and replaced by a template sneaker (MPFB's `shoes05`, CC0, without its sock) on the foot bones,
   tinted to the photo's shoe colour and standing where the statue's feet stood. Bare or hidden feet keep the
   statue's own.
-
-TalkingHead's standing poses place the hips 1.0 m above the floor, which suits people around 1.75 m. The
-viewer scales that to the avatar's own hip height (`hips_y` in `avatar/rig.json`); in your own page do the
-same for every `head.poseTemplates[*].props["Hips.position"]` before `showAvatar`, then rebuild
-`head.poseBase` and `head.poseTarget` with `head.poseFactory(head.poseCurrentTemplate)` (TalkingHead builds
-them in its constructor, from the unscaled templates).
 
 Weak spots: where a hand or arm touched the clothes in the photo the texture can keep faint marks, prints and
 logos are not continued on the back (stripes are), boots become low shoes, and skirts and long loose hair move
@@ -225,24 +220,48 @@ photo2avatar view out/selfie       # http://127.0.0.1:8765/ opens in the default
 ![Viewer](examples/viewer.jpg)
 
 The photo, the statue on a turntable and the avatar side by side. Type a sentence, pick English or
-Turkish and press *Speak*: the browser's own speech synthesis talks (if a voice for that language is
-installed) while TalkingHead moves the lips from estimated word timings, or pick an audio file and the
-lips follow the typed text over its length. The page loads three.js and TalkingHead from jsDelivr; the
-server only hands out the three files it shows.
+Turkish and press *Speak*: the browser's own speech synthesis talks, if a voice for that language is installed
+(otherwise the lips move alone), or pick an audio file of the text. Choose a mood, a camera and a motion. The page
+loads three.js from jsDelivr; the server only hands out the files it shows.
+
+### Player
+
+The player is one small module you can take along (`photo2avatar/player/`: `player.js` and `lips.js`). It needs
+three.js in the page's import map and nothing else:
+
+```js
+import { Player } from "./player/player.js";
+const p = new Player(document.getElementById("stage"));
+await p.load("avatar.glb");
+p.say("Merhaba!", { lang: "tr" });              // the browser's voice, or { audio: anAudioBuffer }
+p.play("wave");                                 // p.motions lists what the file has
+p.mood("happy");  p.view("upper");              // neutral happy sad angry surprised; head upper full
+```
+
+- **Lips** (`lips.js`): Turkish is read letter by letter as it is written, English by about ninety spelling rules;
+  numbers are spelled out. Neighbouring sounds blend into each other, and the lips really close on p, b and m.
+  With a recording, words are laid only over the parts where something is heard and vowels open with its
+  loudness; with the browser's voice, the lips are pulled back in step at each word it reports. If your speech
+  service gives word times, pass `words: [["merhaba", 0.1, 0.6], ...]`.
+- **Life**: breathing and a slight sway, blinks (sometimes double), small eye movements, eyes and part of the head
+  turned to the camera, little nods while talking.
+- **Layers**: rest pose, idle loop, motions fading in and out, then the head's own turns, so a wave can start in
+  the middle of a sentence or of another motion.
+- `new Player(el, { manual: true, seed: 7 })` runs only when you call `tick(seconds)` and repeats exactly: that is
+  how the checks and the pictures here are made.
+
+Bone and shape names follow common conventions, so the file also works in other avatar players, for example
+[TalkingHead](https://github.com/met4citizen/TalkingHead).
 
 ### Motions
 
-Every avatar carries its own animations inside the GLB, made in Blender for that avatar's proportions:
-`idle` (breathing and a slight sway), `nod` (yes) and `shake` (no) for all, and for full bodies `wave` (right
-hand up, palm forward, three waves), `turn` (a full turn in place on small steps, pivoting on the planted foot)
-and `ok` (thumb and index finger in a ring, solved on each hand's own bones). Full bodies are rigged in an
-A-pose; their clips lower the arms to hang beside the body. They are ordinary glTF animations, so three.js
-(`AnimationMixer`), model-viewer, Blender or a game engine play them as they are; only the bones a motion needs
-are animated. The viewer's motion menu plays them in TalkingHead next to its own gestures (hand up, thumbs up,
-shrug, namaste). To play one in your own TalkingHead page, register the clip in its animation cache and call
-`playAnimation`; then, after the mixer, write the clip's values again in TalkingHead's `update` hook, since
-three.js's mixer skips values that did not change and TalkingHead rewrites every bone from its pose each frame
-(see `playClip` in `photo2avatar/viewer/viewer.js`). `scripts/threejs_check` checks the clips in plain three.js.
+Every avatar carries its own animations inside the GLB, made in Blender for that avatar's proportions: `idle`
+(breathing and a slight sway), `nod` (yes) and `shake` (no) for all, and for full bodies `wave`, `turn` (a full turn
+in place on small steps, pivoting on the planted foot), `ok`, `handup`, `thumbsup`, `shrug` and `namaste`. Poses are
+given as directions in space and solved on each avatar's own bones: where the wrists have to be so that the palms
+meet in front of this chest, which way this hand's fingers curl. They are ordinary glTF animations, so three.js
+(`AnimationMixer`), model-viewer, Blender or a game engine play them as they are; only the bones a motion needs are
+animated.
 
 ## Install
 

@@ -34,8 +34,8 @@ EXPOSURE = 0.5               # photo -> albedo brightness, in linear light (see 
 def to_albedo(rgb: np.ndarray, chroma: float | np.ndarray | None = None) -> np.ndarray:
     """Photo colours -> albedo for real-time viewers: colour away from grey is scaled in linear light, brightness
     kept. A photo's colours are already lit and tone mapped (camera curve, often a filmic look); lit again
-    by a viewer's lights and tone mapper (TalkingHead: ACES) they lose most of their colour, so skin came out
-    chalk-white (face saturation 0.13 in the photo, 0.025 on screen; TalkingHead's own avatars keep 0.09)."""
+    by a viewer's lights and tone mapper (often ACES) they lose most of their colour, so skin came out
+    chalk-white (face saturation 0.13 in the photo, 0.025 on screen)."""
     k = CHROMA if chroma is None else chroma
     a = np.asarray(rgb, np.float64).clip(0, 1)
     lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)

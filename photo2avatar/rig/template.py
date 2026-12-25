@@ -1,8 +1,7 @@
-"""The template head (MPFB + TalkingHead rig), built once with Blender and cached with its face landmarks."""
+"""The template head (MPFB human + our skeleton), built once with Blender and cached with its face landmarks."""
 
 from __future__ import annotations
 
-import ast
 import json
 import shutil
 from dataclasses import dataclass
@@ -10,9 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import blender, models, paths
+from .. import blender, paths
 
-VERSION = "v3"
+VERSION = "v4"
 # front render used to find the template's own landmarks (glTF metres; the template face is ~0.25 m tall)
 LM_SCALE, LM_CENTER_Y, LM_SIZE = 3400.0, 1.56, 1024
 
@@ -50,14 +49,6 @@ def template_dir() -> Path:
     return paths.cache_dir() / "template" / VERSION
 
 
-def bone_axes(addon_py: Path) -> dict:
-    """TalkingHead's reference bone Z axes (A-pose), read from its add-on without running it."""
-    for node in ast.parse(addon_py.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "BONE_AXES_DATA_A":
-            return ast.literal_eval(node.value)
-    raise ValueError(f"BONE_AXES_DATA_A not found in {addon_py}")
-
-
 def _landmarks(d: Path, data: dict) -> tuple[np.ndarray, np.ndarray]:
     import trimesh
     from PIL import Image
@@ -89,12 +80,8 @@ def ensure_template(force: bool = False) -> Template:
     if force or not done.exists():
         if d.exists():
             shutil.rmtree(d)
-        rig = d / "rig"
-        rig.mkdir(parents=True)
-        shutil.copy(models.fetch("talkinghead-rig"), rig / "rig.talkinghead.json")
-        shutil.copy(models.fetch("talkinghead-weights"), rig / "weights.talkinghead.json")
-        (rig / "axes.json").write_text(json.dumps(bone_axes(models.fetch("talkinghead-addon"))))
-        blender.run("template.py", d, rig, rig / "axes.json")
+        d.mkdir(parents=True)
+        blender.run("template.py", d)
         data = dict(np.load(d / "template.npz"))
         tri, bary = _landmarks(d, data)
         from .fit import regions

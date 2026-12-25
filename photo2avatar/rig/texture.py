@@ -10,7 +10,7 @@ from scipy.spatial import cKDTree
 
 from ..post.texture import bilinear, skin_chroma, smoothstep, to_albedo
 
-MOUTH_RGB = np.array([0.16, 0.06, 0.06])   # inner lips and mouth: TalkingHead lights made 0.32 read as lipstick
+MOUTH_RGB = np.array([0.16, 0.06, 0.06])   # inner lips and mouth: lit by a player, 0.32 read as lipstick
 RAY_OFFSET_M = 0.004
 PHOTO_FACING = (0.3, 0.6)    # n·view: photo colour starts / is full (the rest from the statue's texture)
 

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js/+esm",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/"}}</script>
+<style>html,body{margin:0;height:100%;background:#fff}#stage{width:100vw;height:100vh}</style></head>
+<body><div id="stage"></div>
+<script type="module">
+// Our player with its clock in our hands: run(seconds) advances it in small steps, so every run is the same.
+import * as THREE from "three";
+import { Player } from "./player/player.js";
+const q = new URLSearchParams(location.search);
+window.state = { ready: false, error: null };
+try {
+  const player = window.player = new Player(document.getElementById("stage"),
+    { manual: true, controls: false, seed: 7, pixelRatio: 1, ...JSON.parse(q.get("opt") || "{}") });
+  await player.load("/avatar.glb");
+  window.peak = {};
+  const draw = player.renderer.render.bind(player.renderer);
+  window.run = (seconds, step = 1 / 30) => {
+    player.renderer.render = () => {};                        // only the last frame is drawn
+    for (let t = step; t < seconds + step / 2; t += step) {
+      player.tick(step);
+      for (const [k, v] of Object.entries(player.face)) window.peak[k] = Math.max(window.peak[k] ?? 0, v);
+    }
+    player.renderer.render = draw;
+    player.renderer.render(player.scene, player.camera);
+  };
+  window.THREE = THREE;
+  window.run(1);
+  window.state.ready = true;
+} catch (e) { window.state.error = String(e && e.stack || e); }
+
+// Geometry of the current pose: how far edges are stretched, the lowest point, hands on their bones.
+window.analyze = () => {
+  const root = player.avatar, v = new THREE.Vector3(), a = new THREE.Vector3();
+  player.scene.updateMatrixWorld(true);
+  const world = [], ratios = [], hot = {};
+  let lowest = Infinity;
+  root.traverse(m => {
+    if (!m.isSkinnedMesh) return;
+    m.skeleton.update();
+    const { position: pos, skinIndex: si, skinWeight: sw } = m.geometry.attributes, idx = m.geometry.index, n = pos.count;
+    const now = new Float32Array(n * 3), rest = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i).toArray(rest, i * 3);
+      m.applyBoneTransform(i, v).toArray(now, i * 3);
+      v.applyMatrix4(m.matrixWorld);
+      world.push(v.x, v.y, v.z);
+      lowest = Math.min(lowest, v.y);
+    }
+    const gap = (p, i, j) => Math.hypot(p[i * 3] - p[j * 3], p[i * 3 + 1] - p[j * 3 + 1], p[i * 3 + 2] - p[j * 3 + 2]);
+    const main = i => { let b = 0; for (let k = 1; k < 4; k++) if (sw.getComponent(i, k) > sw.getComponent(i, b)) b = k;
+      return m.skeleton.bones[si.getComponent(i, b)]?.name; };
+    for (let t = 0; t < idx.count; t += 3) for (let e = 0; e < 3; e++) {
+      const i = idx.getX(t + e), j = idx.getX(t + (e + 1) % 3), r0 = gap(rest, i, j);
+      if (r0 < 1e-5) continue;
+      const r = gap(now, i, j) / r0;
+      ratios.push(r);
+      if (r > 2.5) hot[main(i)] = (hot[main(i)] || 0) + 1;
+    }
+  });
+  ratios.sort((x, y) => x - y);
+  const near = name => {
+    const b = player.bones[name];
+    if (!b) return null;
+    b.getWorldPosition(a);
+    let best = Infinity;
+    for (let i = 0; i < world.length; i += 3) best = Math.min(best, Math.hypot(world[i] - a.x, world[i + 1] - a.y, world[i + 2] - a.z));
+    return +best.toFixed(4);
+  };
+  return { stretchP995: +ratios[Math.floor(ratios.length * 0.995)].toFixed(3), lowest: +lowest.toFixed(4),
+    hot: Object.entries(hot).sort((x, y) => y[1] - x[1]).slice(0, 4), leftHand: near("LeftHand"), rightHand: near("RightHand") };
+};
+</script></body></html>

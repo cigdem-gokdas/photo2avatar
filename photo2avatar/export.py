@@ -9,7 +9,7 @@ from pathlib import Path
 GLTF_TRANSFORM = "@gltf-transform/cli@4.5.1"
 # keep the scene graph as it is: players look the skeleton up by name ("Armature", "Hips", ...)
 # --weld false: welding merged skinned vertices of the full-body outfit with the wrong joints (the torso
-# stayed behind when TalkingHead moved the hips)
+# stayed behind when a player moved the hips)
 KEEP = ["--flatten", "false", "--join", "false", "--simplify", "false", "--instance", "false",
         "--palette", "false", "--weld", "false"]
 

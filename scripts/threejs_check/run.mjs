@@ -1,4 +1,4 @@
-// Plain three.js check (no TalkingHead): Mixamo bones, ARKit + Oculus morphs, morphs and arm rotation move vertices.
+// Plain three.js check (without our player): Mixamo bones, ARKit + Oculus morphs, morphs and arm rotation move vertices.
 //   cd scripts/threejs_check && npm install && npx playwright install chromium
 //   node run.mjs path/to/avatar.glb [screenshot.png] [--full]   (--full: also require the arm rotation to move the mesh;
 //   busts have almost no arm geometry, so their arm movement is only reported)
@@ -36,7 +36,7 @@ server.close();
 r.warnings = logs;
 const ok = !r.errors.length && !logs.length && !r.missingBones.length && !r.missingMorphs.length && r.rendered
   && (!full || r.armMove?.max > 0.1) && r.morphMove?.max > 0.002
-  && (r.waveHandAboveHead === undefined || r.waveHandAboveHead > -0.05)
+  && (r.waveHandAboveHead === undefined || r.waveHandAboveHead > -0.1)
   && (r.turnHalfway === undefined || r.turnHalfway > 2.5)
   && (r.nodAngle === undefined || r.nodAngle > 0.2)
   && (r.okTipGap === undefined || r.okTipGap < 0.025);

@@ -1,0 +1,7 @@
+{
+  "name": "photo2avatar-player-check",
+  "private": true,
+  "type": "module",
+  "description": "Headless check of an avatar in the photo2avatar player",
+  "dependencies": { "playwright": "^1.57.0" }
+}

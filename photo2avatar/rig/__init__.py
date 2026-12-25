@@ -1,6 +1,6 @@
-"""Face rig and skeleton: the textured statue becomes a TalkingHead avatar.
+"""Face rig and skeleton: the textured statue becomes a talking avatar.
 
-The face, eyes, mouth and skeleton come from a template (MPFB, CC0, with TalkingHead's CC0 rig) fitted to the
+The face, eyes, mouth and skeleton come from a template (an MPFB human, CC0, with our own skeleton) fitted to the
 statue; hair and clothes are the statue's own surface, skinned to the head, neck and upper spine.
 
     avatar/avatar.glb   Mixamo bone names, 52 ARKit + 15 Oculus viseme morphs, LeftEye/RightEye bones
@@ -456,7 +456,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
                            process=False)
     shell = dive_shell(statue, keep_faces, body).submesh([np.where(keep_faces)[0]], append=True)
 
-    # stand on the skeleton's feet: viewers such as TalkingHead frame a person of real height
+    # stand on the skeleton's feet: viewers frame a person of real height
     lift = np.zeros(3) if full else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
     for role in f.verts:
         f.verts[role] = f.verts[role] + lift
@@ -518,7 +518,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     np.save(work / "keep.npy", reg["keep"])
     hands = None
     if full:
-        hands = {"texture": str(work / "hands.png")}
+        hands = {"texture": str(work / "hands.png"),
+                 "bare": bool(hand_skin(rgba, np.asarray(Image.open(prep_dir / "parts.png")), face.get("pose"))[1])}
         hands["skin_rgb"] = hand_texture(rgba, np.asarray(Image.open(prep_dir / "parts.png")),
                                          tpl.mpfb_data / "skins" / HAND_SKIN, work / "hands.png",
                                          pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints),
@@ -534,7 +535,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         "hair": str(work / "hair.npy"),
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
         "eye_texture": str(eye_path), "inner": toned, "shell": str(work / "shell.glb"),
-        "axes": str(tpl.dir / "rig" / "axes.json"), "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
+        "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
         "weights": {"neck": f.bone_head[names.index("Neck")].tolist(),
                     "chin_y": float(f.landmarks[CHIN, 1]),
                     "spine2_y": float(f.bone_head[names.index("Spine2"), 1]),

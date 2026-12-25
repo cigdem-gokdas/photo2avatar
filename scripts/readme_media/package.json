@@ -1,7 +1,0 @@
-{
-  "name": "photo2avatar-readme-media",
-  "private": true,
-  "type": "module",
-  "description": "Regenerates the README media (talking GIF, screenshots, before/after) from out/*/avatar.glb",
-  "dependencies": { "playwright": "^1.57.0" }
-}

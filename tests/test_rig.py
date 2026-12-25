@@ -2,7 +2,6 @@ import numpy as np
 import pytest
 
 from photo2avatar.rig.fit import graph_laplacian, inside_polygon, sstep, umeyama
-from photo2avatar.rig.template import bone_axes
 from photo2avatar.rig.texture import pick_eye_texture, rasterize
 
 
@@ -57,15 +56,6 @@ def test_pick_eye_texture():
     assert pick_eye_texture(None, cands) == "brown"
 
 
-def test_bone_axes_read_without_running(tmp_path):
-    f = tmp_path / "addon.py"
-    f.write_text("import bpy\nraise SystemExit('must not run')\nBONE_AXES_DATA_A = {'Head': [0.0, 0.0, 1.0]}\n")
-    assert bone_axes(f) == {"Head": [0.0, 0.0, 1.0]}
-    f.write_text("X = 1\n")
-    with pytest.raises(ValueError):
-        bone_axes(f)
-
-
 def test_compress_without_node_copies(tmp_path, monkeypatch):
     from photo2avatar import doctor, export
 
@@ -95,17 +85,21 @@ def test_motions_on_the_template():
                          timeout=600).stdout
     line = next(x for x in out.splitlines() if x.startswith("RESULT "))
     r = json.loads(line[7:])
-    assert r["made"] == ["idle", "nod", "shake", "wave", "turn", "ok"]
-    # the waving wrist is level with the base of the skull, so the hand is beside the head; any higher and the
-    # upper arm pulls the shirt up with it
-    assert -0.03 < r["hand_above_head"] < 0.1
+    assert r["made"] == ["idle", "nod", "shake", "wave", "turn", "ok", "handup", "thumbsup", "shrug", "namaste"]
+    # the waving wrist is a little under the skull's joint (level with the ears), so the hand is beside the head;
+    # any higher and the upper arm pulls the shirt up with it
+    assert -0.09 < r["hand_above_head"] < 0.04
     assert r["hips_forward_y"] > 0.9                          # halfway through the turn the hips face backwards
     assert r["tracks"]["wave"] == ["Head", "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm",
                                    "RightHand", "RightShoulder", "Spine2"]
     assert "Head" not in r["tracks"]["turn"]                  # a clip animates only its own bones
     assert r["hands_below_hips"] > 0.03                       # idle lowers the arms (A-pose: above the hips)
     assert r["hands_out"] > 0.12                              # ... beside the body, not into it
+    assert r["ok_thumb_front"] > 0.01                      # before the palm, not behind the hand
     assert r["ok_tip_gap"] < 0.02 and r["ok_hand_up"] > -0.05   # OK: thumb meets index, hand at shoulder
+    assert r["thumb_up"] > 0.035 and r["fist"] < 0.06          # thumb up, every fingertip at the palm
+    assert r["palms_apart"] < 0.06 and r["fingers_up"] > 0.1
+    assert r["shrug_wide"] > 0.6 and r["shoulders_up"] > 0.01 and r["handup"] > 0
     assert r["nod_down"] > 0.15                                # the nod tips the face down
 
 

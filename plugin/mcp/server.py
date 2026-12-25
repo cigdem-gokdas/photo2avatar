@@ -31,7 +31,7 @@ NOISE = ("INFO:", "W0000", "I0000", "WARNING: All log messages", "Downloading", 
          "Installed", "Uninstalled", "Building", "Built", "Audited")
 
 mcp = MCPServer("photo2avatar", instructions=(
-    "Turns one photo of a person into a rigged, talking 3D avatar (GLB for TalkingHead). Call check_setup "
+    "Turns one photo of a person into a rigged, talking 3D avatar (GLB). Call check_setup "
     "first on a new machine; install sets up the heavy part once; build_avatar takes ~3 minutes; "
     "preview_avatar serves a page where the avatar talks."))
 _VIEWERS: dict[str, tuple[subprocess.Popen, str]] = {}
@@ -155,7 +155,7 @@ def install(update: bool = False) -> str:
 def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backend: str = "triposg",
                  seed: int = 42) -> list:
     """Turn one photo of a person into a rigged, talking avatar.glb: Mixamo skeleton with eye bones, 52 ARKit
-    and 15 viseme blendshapes, ~3 MB, loads in TalkingHead. ~3 minutes on an 8 GB NVIDIA GPU.
+    and 15 viseme blendshapes, ~3 MB, with its own motions. ~3 minutes on an 8 GB NVIDIA GPU.
 
     image_path: the photo (one person, face visible, roughly frontal).
     out_dir: output folder (default: out/<photo name> next to the photo).

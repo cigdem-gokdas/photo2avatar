@@ -1,14 +1,11 @@
-"""Build examples/full_body.jpg: each input photo, then its avatar in TalkingHead's rest pose and three gestures.
+"""Build examples/full_body.jpg: each input photo, then its avatar standing and in three gestures.
 
-Run the full-body check first for each name (it writes NAME_rest.png, NAME_handup.png, ... next to the shot):
-    cd scripts/talkinghead_check
-    node run.mjs ../../out/NAME/avatar.glb SHOTS/NAME.png --full --hips <hips_y> --body F|M
+Run the check first for each name (it writes rest.png, handup.png, ... into SHOTS/NAME):
+    cd scripts/player_check && node run.mjs ../../out/NAME/avatar.glb SHOTS/NAME
 then:
     uv run python scripts/make_full_body_figure.py SHOTS examples/full_body.jpg elif mert deren selin
-(set PREFIX=fc_ if the shots were named fc_NAME.png)
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -32,7 +29,7 @@ def main(shots: str, out: str, *names: str) -> None:
     shots = Path(shots)
     rows = []
     for n in names:
-        frames = [Image.open(shots / f"{os.environ.get('PREFIX', '')}{n}_{p}.png").convert("RGB") for p in POSES]
+        frames = [Image.open(shots / n / f"{p}.png").convert("RGB") for p in POSES]
         boxes = np.array([person_box(f) for f in frames])
         x0, y0 = boxes[:, 0].min(), boxes[:, 1].min()          # one box for all poses: same scale per row
         x1, y1 = boxes[:, 2].max(), boxes[:, 3].max()

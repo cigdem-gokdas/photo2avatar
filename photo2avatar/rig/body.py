@@ -3,7 +3,7 @@
 The photo gives each joint's x and y (MediaPipe Pose on person.png, which the statue lines up with through
 the post.json projection); its depth is the middle of the statue's cross-section under that pixel. The arms
 and legs get bones in the photo's pose; assemble.py then skins the statue to them, turns the limbs to the
-template's A-pose (the pose TalkingHead's bone axes assume) and makes that the rest pose.
+template's A-pose and makes that the rest pose.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def place_limbs(names: list[str], parents: dict[str, str], heads: np.ndarray, ta
     idx = {n: i for i, n in enumerate(names)}
     placed = []
 
-    def move_subtree(bone: str, R: np.ndarray, pivot_old: np.ndarray, pivot_new: np.ndarray):
+    def move_subtree(bone: str, R: np.ndarray, pivot_old: np.ndarray, pivot_new: np.ndarray, s: float = s):
         """Children of `bone` follow it rigidly (template offsets, rotated by R)."""
         for c in _children(names, parents, bone):
             i = idx[c]
@@ -116,6 +116,12 @@ def place_limbs(names: list[str], parents: dict[str, str], heads: np.ndarray, ta
         heads[i], tails[i] = head, tail
         placed.append(bone)
 
+    # hands go with the forearms, both the same size (the hand mesh takes its scale from the hand bone)
+    fore = [np.linalg.norm(J[f"{sd}_wrist"] - J[f"{sd}_elbow"])
+            / np.linalg.norm(tpl_heads[idx[f"{Sd}Hand"]] - tpl_heads[idx[f"{Sd}ForeArm"]])
+            for sd, Sd in (("left", "Left"), ("right", "Right")) if f"{sd}_wrist" in J and f"{sd}_elbow" in J]
+    hand_s = float(np.mean(fore)) if fore else s
+
     for side, Side in (("left", "Left"), ("right", "Right")):
         sh, el, wr, ix = (J.get(f"{side}_{j}") for j in ("shoulder", "elbow", "wrist", "index"))
         if sh is not None and el is not None and wr is not None:
@@ -124,18 +130,18 @@ def place_limbs(names: list[str], parents: dict[str, str], heads: np.ndarray, ta
             set_bone(f"{Side}Arm", sh, el)
             set_bone(f"{Side}ForeArm", el, wr)
             h = idx[f"{Side}Hand"]
-            hand_len = s * np.linalg.norm(tpl_tails[h] - tpl_heads[h])
+            hand_len = hand_s * np.linalg.norm(tpl_tails[h] - tpl_heads[h])
             d = (ix - wr) if ix is not None and np.linalg.norm(ix - wr) > 1e-3 else (wr - el)
             d = d / np.linalg.norm(d)
             set_bone(f"{Side}Hand", wr, wr + hand_len * d)
             R = _rotation_between(tpl_tails[h] - tpl_heads[h], d)
-            move_subtree(f"{Side}Hand", R, tpl_heads[h], wr)
+            move_subtree(f"{Side}Hand", R, tpl_heads[h], wr, hand_s)
         hp, kn, an, ft = (J.get(f"{side}_{j}") for j in ("hip", "knee", "ankle", "foot_index"))
         if hp is not None and kn is not None and an is not None:
             set_bone(f"{Side}UpLeg", hp, kn)
             set_bone(f"{Side}Leg", kn, an)
             if ft is not None:
-                # the template's foot (its slope and length, which TalkingHead's foot rotations assume) turned
+                # the template's foot (its slope and length) turned
                 # to the photo's heading; a foot shaped from the photo pointed its toes down once re-posed
                 f_ = idx[f"{Side}Foot"]
                 fwd = ft - an
@@ -147,26 +153,18 @@ def place_limbs(names: list[str], parents: dict[str, str], heads: np.ndarray, ta
                 ball = tails[f_].copy()
                 set_bone(f"{Side}ToeBase", ball, ball + s * Ry @ (tpl_tails[toe] - tpl_heads[toe]))
                 move_subtree(f"{Side}ToeBase", Ry, tpl_heads[toe], ball)
-    # Hips between the hip joints; the buttocks follow it
+    # Hips between the hip joints
     if "left_hip" in J and "right_hip" in J:
         i = idx["Hips"]
         new = (J["left_hip"] + J["right_hip"]) / 2
         shift = new - heads[i]
         heads[i], tails[i] = new, tails[i] + shift
-        for b in ("LeftButtock", "RightButtock"):
-            heads[idx[b]] += shift
-            tails[idx[b]] += shift
         # Spine and Spine1 spread between the new Hips and Spine2 (which the face fit placed)
         s2 = heads[idx["Spine2"]]
         th, t2 = tpl_heads[idx["Hips"]], tpl_heads[idx["Spine2"]]
         for b in ("Spine", "Spine1"):
             k = idx[b]
             f = (tpl_heads[k, 1] - th[1]) / max(t2[1] - th[1], 1e-6)
-            old = heads[k].copy()
             heads[k] = new + f * (s2 - new) + s * (tpl_heads[k] - (th + f * (t2 - th)))
             tails[k] = heads[k] + s * (tpl_tails[k] - tpl_heads[k])
-            if b == "Spine1":
-                for c in ("LeftBreast", "RightBreast"):
-                    heads[idx[c]] += heads[k] - old
-                    tails[idx[c]] += heads[k] - old
     return placed

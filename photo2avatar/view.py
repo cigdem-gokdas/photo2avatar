@@ -11,6 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 VIEWER = Path(__file__).resolve().parent / "viewer"
+PLAYER = Path(__file__).resolve().parent / "player"
+PAGE_FILES = {"/viewer.js": VIEWER / "viewer.js", "/viewer.css": VIEWER / "viewer.css",
+              "/player/player.js": PLAYER / "player.js", "/player/lips.js": PLAYER / "lips.js"}
 # the only files of an output folder the page may ask for
 FILES = {
     "photo.png": "prep/person.png",
@@ -32,12 +35,6 @@ def page_info(out: Path) -> dict:
                 facts.append(fmt.format(**json.loads(p.read_text())))
             except (KeyError, ValueError, TypeError):
                 pass
-    body, hips_y = "bust", None
-    try:
-        rig = json.loads((out / "avatar/rig.json").read_text())
-        body, hips_y = rig.get("body", "bust"), rig.get("hips_y")
-    except (OSError, ValueError):
-        pass
     avatar = out / FILES["avatar.glb"]
     if avatar.exists():
         facts.append(f"avatar.glb {avatar.stat().st_size / 1e6:.1f} MB")
@@ -45,7 +42,7 @@ def page_info(out: Path) -> dict:
         "name": out.name, "folder": str(out.resolve()), "facts": facts,
         "photo": "files/photo.png" if (out / FILES["photo.png"]).exists() else None,
         "statue": "files/statue.glb" if (out / FILES["statue.glb"]).exists() else None,
-        "avatar": "files/avatar.glb" if avatar.exists() else None, "body": body, "hips_y": hips_y,
+        "avatar": "files/avatar.glb" if avatar.exists() else None,
     }
 
 
@@ -74,8 +71,8 @@ def make_handler(out: Path):
                 return self.send(json.dumps(page_info(out)).encode(), "application/json")
             if path.startswith("/files/") and path[7:] in FILES:
                 f = out / FILES[path[7:]]
-            elif path in ("/viewer.js", "/viewer.css"):
-                f = VIEWER / path[1:]
+            elif path in PAGE_FILES:
+                f = PAGE_FILES[path]
             else:
                 return self.send_error(HTTPStatus.NOT_FOUND)
             if not f.is_file():

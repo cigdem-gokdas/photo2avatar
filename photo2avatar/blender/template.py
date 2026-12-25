@@ -1,12 +1,9 @@
-"""Build the template head: an MPFB (MakeHuman, CC0) human with the TalkingHead rig, eyes, teeth, tongue,
-eyelashes, 52 ARKit face units and 15 Oculus visemes. Run once; the result is cached.
+"""Build the template head: an MPFB (MakeHuman, CC0) human with our own skeleton (skeleton.py), eyes, teeth,
+tongue, lashes, and the 52 ARKit + 15 viseme face shapes.
 
-    blender -b -P template.py -- out_dir rig_dir bone_axes.json
+    blender -b -P template.py -- out_dir
 
-rig_dir holds rig.talkinghead.json + weights.talkinghead.json (TalkingHead's CC0 MPFB rig). Writes
-template.blend and template.npz (glTF coordinates: y up, face towards +z):
-  <obj>/verts, <obj>/tris, <obj>/keys (K, n, 3 deltas), <obj>/key_names    for every mesh object
-  bones/names, bones/head, bones/tail, bones/parent
+Writes template.blend, template.npz (meshes, shapes, bones; glTF axes) and mpfb.json to out_dir.
 """
 
 import importlib
@@ -18,6 +15,9 @@ import sys
 import addon_utils
 import bpy
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import skeleton  # noqa: E402  (our own, next to this file)
 
 PHENO = {"gender": 0.5, "age": 0.5, "muscle": 0.5, "weight": 0.5, "proportions": 0.5, "height": 0.5,
          "cupsize": 0.5, "firmness": 0.5, "race": {"caucasian": 0.34, "asian": 0.33, "african": 0.33}}
@@ -67,21 +67,32 @@ def enable_mpfb():
     return names[0]
 
 
+def skin(bm, joints):
+    """Build the skeleton and skin the body and what sits in the head to it."""
+    rig, bones = skeleton.build(joints)
+    P = np.array([(bm.matrix_world @ v.co)[:] for v in bm.data.vertices])
+    # under the chin: the lowest point in front of the neck
+    front = (np.abs(P[:, 0]) < 0.012) & (P[:, 1] < joints["head"][1] - 0.045) & (P[:, 2] > joints["neck"][2] + 0.02)
+    chin = P[front][P[front][:, 2].argmin()] * [0, 1, 1]
+    print("CHIN", chin.round(3))
+    skeleton.attach(bm, rig, skeleton.settle_weights(skeleton.heat(bm, rig), P, bones, chin))
+    for o in [o for o in bpy.data.objects if o.type == "MESH" and o is not bm]:
+        x = np.array([(o.matrix_world @ v.co).x for v in o.data.vertices])
+        one = {"Head": np.ones(len(x))}
+        if "poly" in o.name.lower():                         # the eyeballs turn with their own bones
+            one = {"LeftEye": (x >= 0).astype(float), "RightEye": (x < 0).astype(float)}
+        skeleton.attach(o, rig, one)
+
+
 def main():
     a = sys.argv[sys.argv.index("--") + 1:]
-    out, rig_dir, axes_json = a[0], a[1], a[2]
+    out = a[0]
     os.makedirs(out, exist_ok=True)
     mpfb = enable_mpfb()
     services = importlib.import_module(mpfb + ".services")
-    AssetService, ExportService, FaceService, HumanService, LocationService, TargetService = (
-        getattr(services, n) for n in ("AssetService", "ExportService", "FaceService", "HumanService",
+    ExportService, FaceService, HumanService, LocationService, TargetService = (
+        getattr(services, n) for n in ("ExportService", "FaceService", "HumanService",
                                        "LocationService", "TargetService"))
-    assetservice = importlib.import_module(mpfb + ".services.assetservice")
-
-    # MPFB looks for custom rigs in its user data folder; point it at ours instead of writing there
-    assetservice._CUSTOM_RIGS_CACHE = [{"name": "talkinghead", "path": os.path.join(rig_dir, "rig.talkinghead.json"),
-                                        "identifying_bones": ["LeftToe_End"]}]
-    assert AssetService.get_custom_rigs()[0]["name"] == "talkinghead"
     data = LocationService.get_user_data()
 
     def find(sub, name):
@@ -92,7 +103,7 @@ def main():
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     info = HumanService._create_default_human_info_dict()
-    info.update(name="Armature", phenotype=PHENO, rig="custom.talkinghead",
+    info.update(name="Armature", phenotype=PHENO, rig="",
                 eyes=find("eyes", "low-poly"), teeth=find("teeth", "teeth_base"),
                 tongue=find("tongue", "tongue01"), eyelashes=find("eyelashes", "eyelashes01"),
                 skin_material_type="GAMEENGINE", eyes_material_type="GAMEENGINE")
@@ -102,19 +113,10 @@ def main():
     TargetService.bake_targets(bm)
     FaceService.load_targets(bm, load_microsoft_visemes=False, load_meta_visemes=True, load_arkit_faceunits=True)
     FaceService.interpolate_targets(bm)
+    joints = skeleton.joints_of(bm)              # the markers go with the other helpers below
     ExportService.bake_modifiers_remove_helpers(bm, bake_masks=True, bake_subdiv=False, remove_helpers=True,
                                                 also_proxy=True)
-    rig = bm.parent
-    assert rig is not None and rig.type == "ARMATURE", "no rig"
-
-    # bone rolls as in TalkingHead's reference (Mixamo/Ready Player Me axes)
-    axes = json.load(open(axes_json))
-    bpy.context.view_layer.objects.active = rig
-    bpy.ops.object.mode_set(mode="EDIT")
-    for name, ref_z in axes.items():
-        if name in rig.data.edit_bones:
-            rig.data.edit_bones[name].align_roll(ref_z)
-    bpy.ops.object.mode_set(mode="OBJECT")
+    skin(bm, joints)
 
     npz = {}
     for o in [o for o in bpy.data.objects if o.type == "MESH"]:
@@ -137,6 +139,7 @@ def main():
         npz[f"{role}/verts"], npz[f"{role}/tris"], npz[f"{role}/keys"], npz[f"{role}/uv"] = v, t, k, uv
         npz[f"{role}/key_names"] = np.array(names)
         print("MESH", role, len(v), "keys", len(names))
+    rig = bpy.data.objects["Armature"]
     M = np.array(rig.matrix_world)
     bones = rig.data.bones
     npz["bones/names"] = np.array([b.name for b in bones])

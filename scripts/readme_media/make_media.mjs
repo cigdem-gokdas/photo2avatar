@@ -1,74 +1,45 @@
-// Renders the README's talking frames: each avatar speaks in TalkingHead (headless Chromium, SwiftShader).
-// The page clock is paused and advanced 80 ms per screenshot, so the animation is a true 12.5 fps.
-//   cd scripts/readme_media && npm install && npx playwright install chromium
-//   node make_media.mjs [--out /tmp/readme_frames] [--only ayla] [--shots]   (reads ../../out/NAME/avatar.glb)
-//   ../../.venv/bin/python -I assemble.py /tmp/readme_frames     (writes talking.gif, avatar/*.jpg, before_after.jpg)
-// --shots keeps a single 400x400 PNG per avatar for tuning the camera without the whole sequence.
-import { createServer } from "node:http";
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+// Renders the README's talking frames: each avatar speaks in our player (headless Chromium, SwiftShader).
+// The player's clock advances 80 ms per screenshot, so the animation is a true 12.5 fps.
+//   cd scripts/player_check && npm install && npx playwright install chromium
+//   node ../readme_media/make_media.mjs [--out /tmp/readme_frames] [--only ayla] [--shots]   (reads out/NAME/avatar.glb)
+//   ../../.venv/bin/python -I ../readme_media/assemble.py /tmp/readme_frames   (writes talking.gif, avatar/*.jpg, before_after.jpg)
+// --shots keeps a single PNG per avatar.
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { openStage } from "../player_check/stage.mjs";
 
 const argv = process.argv.slice(2), val = (n, d) => { const i = argv.indexOf(n); return i < 0 ? d : argv[i + 1]; };
 const outDir = resolve(val("--out", "/tmp/readme_frames")), only = val("--only", null), shots = argv.includes("--shots");
-const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, "../..");
-const names = (only ? [only] : ["ayla", "deniz", "kerem"]);
-const FRAMES = shots ? 1 : 60, STEP = 80, WARMUP = 20;
-// Camera: head and shoulders, camera at each avatar's eye height (see media.html): span = visible height in m.
-const CAM = JSON.parse(process.env.CAM || '{"span":0.84,"below":0}');
-const LIGHT = JSON.parse(process.env.LIGHT || '{"lightAmbientIntensity":0.8,"lightDirectIntensity":10}');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const names = only ? [only] : ["ayla", "deniz", "kerem"], FRAMES = shots ? 1 : 60, STEP = 0.08;
 // Each avatar says something different, starting at a different time, so they do not move in lockstep.
 const SAYS = {
-  ayla: [["hello", 150, 450], ["I", 700, 200], ["am", 950, 250], ["your", 1300, 300], ["new", 1700, 350], ["talking", 2150, 550], ["avatar", 2800, 650]],
-  deniz: [["nice", 900, 350], ["to", 1300, 200], ["meet", 1550, 400], ["you", 2000, 450], ["I", 2700, 200], ["can", 3000, 300], ["talk", 3400, 450]],
-  kerem: [["good", 400, 350], ["morning", 800, 600], ["everyone", 1500, 650], ["let", 2400, 250], ["us", 2700, 250], ["begin", 3000, 600]],
+  ayla: [["hello", 0.15, 0.6], ["I", 0.7, 0.9], ["am", 0.95, 1.2], ["your", 1.3, 1.6], ["new", 1.7, 2.05], ["talking", 2.15, 2.7], ["avatar", 2.8, 3.45]],
+  deniz: [["nice", 0.9, 1.25], ["to", 1.3, 1.5], ["meet", 1.55, 1.95], ["you", 2, 2.45], ["I", 2.7, 2.9], ["can", 3, 3.3], ["talk", 3.4, 3.85]],
+  kerem: [["good", 0.4, 0.75], ["morning", 0.8, 1.4], ["everyone", 1.5, 2.15], ["let", 2.4, 2.65], ["us", 2.7, 2.95], ["begin", 3, 3.6]],
 };
 
-const server = createServer(async (req, res) => {
-  const p = new URL(req.url, "http://x").pathname;
-  const m = p.match(/^\/glb\/(\w+)$/);
-  const f = p === "/media.html" ? [resolve(here, "media.html"), "text/html"]
-    : m ? [resolve(root, "out", m[1], "avatar.glb"), "model/gltf-binary"] : null;
-  if (!f) { res.writeHead(404); res.end(); return; }
-  try { const b = await readFile(f[0]); res.writeHead(200, { "Content-Type": f[1] }); res.end(b); }
-  catch { res.writeHead(404); res.end(); }
-}).listen(0, "127.0.0.1");
-await new Promise(r => server.once("listening", r));
-const base = `http://127.0.0.1:${server.address().port}`;
-
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 await mkdir(outDir, { recursive: true });
-const pages = [];
-for (const name of names) {
-  const page = await browser.newPage({ viewport: { width: 400, height: 560 } });
-  page.on("pageerror", e => console.error(name, "pageerror:", e.message));
-  await page.clock.install();
-  const q = `glb=/glb/${name}&cam=${encodeURIComponent(JSON.stringify(CAM))}&light=${encodeURIComponent(JSON.stringify(LIGHT))}`;
-  await page.goto(`${base}/media.html?${q}`);
-  if (!await page.evaluate(() => window.ready)) throw new Error(`${name}: ${await page.evaluate(() => window.errors.join("\n"))}`);
-  pages.push(page);
-}
-// Freeze the clocks (all avatars advance in lockstep), let the camera settle, then start talking.
-for (const p of pages) await p.clock.pauseAt(await p.evaluate(() => Date.now()) + 1000);
-const advance = async ms => { for (const p of pages) await p.clock.runFor(ms); };
-await advance(6000);                                   // camera move + idle pose
-if (!shots) { for (let i = 0; i < WARMUP; i++) await advance(STEP); }
-for (const [i, p] of pages.entries()) await p.evaluate(w => window.say(w, 5), SAYS[names[i]]);
-const openness = Object.fromEntries(names.map(n => [n, []]));
-for (let f = 0; f < FRAMES; f++) {
-  if (f) await advance(STEP);
-  for (const [i, name] of names.entries()) {
-    openness[name].push(await pages[i].evaluate(() => {   // how far the mouth is open right now
-      let o = 0, b = 0;
-      head.armature.traverse(m => { const d = m.morphTargetDictionary; if (!d) return;
-        const g = k => m.morphTargetInfluences[d[k]] ?? 0;
-        o = Math.max(o, g("jawOpen"), g("viseme_aa")); b = Math.max(b, g("eyeBlinkLeft")); });
-      return [+o.toFixed(3), +b.toFixed(3)]; }));
-    await pages[i].bringToFront();                       // a tab in the background is not painted
-    await pages[i].screenshot({ clip: { x: 0, y: 130, width: 400, height: 400 }, path: `${outDir}/${name}_${String(f).padStart(3, "0")}.png` });
+const openness = {};
+await Promise.all(names.map(async name => {
+  const { page, close } = await openStage(resolve(root, "out", name, "avatar.glb"), { width: 400, height: 400, opt: { background: "#fff" } });
+  await page.evaluate(w => {                                  // head and shoulders, camera at eye height
+    const e = player.size.eyes;
+    player.view({ target: [e.x, e.y - 0.1], height: 0.62 }, 0);
+    run(1.5);
+    player.say("", { words: w, mute: true });
+  }, SAYS[name]);
+  openness[name] = [];
+  for (let f = 0; f < FRAMES; f++) {
+    openness[name].push(await page.evaluate(s => {
+      run(s, s / 3);
+      const f = player.face;                                  // how far the mouth is open, and the eyes shut
+      return [+Math.max(f.jawOpen ?? 0, f.viseme_aa ?? 0, 0.6 * (f.viseme_O ?? 0)).toFixed(3), +f.eyeBlinkLeft.toFixed(3)];
+    }, STEP));
+    await page.screenshot({ path: `${outDir}/${name}_${String(f).padStart(3, "0")}.png` });
   }
-}
+  await close();
+}));
 await writeFile(`${outDir}/openness.json`, JSON.stringify(openness));
 console.log(`wrote ${FRAMES} frames per avatar to ${outDir}`);
-await browser.close(); server.close();

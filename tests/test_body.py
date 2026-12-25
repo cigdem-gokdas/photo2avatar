@@ -48,11 +48,10 @@ def test_feet_come_from_the_mesh():
 
 def test_place_limbs_puts_bones_on_joints():
     names = ["Hips", "Spine", "Spine1", "Spine2", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
-             "LeftHandIndex1", "LeftButtock", "RightButtock", "LeftBreast", "RightBreast"]
+             "LeftHandIndex1"]
     parents = {"Spine": "Hips", "Spine1": "Spine", "Spine2": "Spine1", "LeftShoulder": "Spine2",
                "LeftArm": "LeftShoulder", "LeftForeArm": "LeftArm", "LeftHand": "LeftForeArm",
-               "LeftHandIndex1": "LeftHand", "LeftButtock": "Hips", "RightButtock": "Hips",
-               "LeftBreast": "Spine1", "RightBreast": "Spine1"}
+               "LeftHandIndex1": "LeftHand"}
     th = np.array([[0, 1.0, 0], [0, 1.1, 0], [0, 1.2, 0], [0, 1.3, 0], [0.02, 1.45, 0], [0.15, 1.45, 0],
                    [0.35, 1.25, 0], [0.5, 1.1, 0], [0.55, 1.05, 0], [0.1, 0.95, -0.05], [-0.1, 0.95, -0.05],
                    [0.1, 1.25, 0.05], [-0.1, 1.25, 0.05]])
@@ -68,9 +67,10 @@ def test_place_limbs_puts_bones_on_joints():
     assert np.allclose(heads[i("LeftArm")], J["left_shoulder"])
     assert np.allclose(tails[i("LeftArm")], J["left_elbow"])
     assert np.allclose(heads[i("LeftHand")], J["left_wrist"])
-    # the finger follows the hand, pointing down the arm like the hand
+    # the finger follows the hand, pointing down the arm like the hand, and grows with the forearm
+    k = np.linalg.norm(J["left_wrist"] - J["left_elbow"]) / np.linalg.norm(th[7] - th[6])
     d = heads[i("LeftHandIndex1")] - heads[i("LeftHand")]
-    assert d[1] < 0 and np.linalg.norm(d) == pytest.approx(np.linalg.norm(th[8] - th[7]))
+    assert d[1] < 0 and np.linalg.norm(d) == pytest.approx(k * np.linalg.norm(th[8] - th[7]))
     assert np.allclose(heads[i("Hips")], [0, 0.9, 0])
 
 

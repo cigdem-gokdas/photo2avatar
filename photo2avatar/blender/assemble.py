@@ -1,10 +1,10 @@
-"""Turn the fitted template + the statue's hair/clothes shell into a TalkingHead-ready GLB.
+"""Turn the fitted template + the statue's hair/clothes shell into a talking GLB.
 
     blender -b template.blend -P assemble.py -- params.json
 
 params.json (paths and numbers written by photo2avatar.rig): fit (npz with fitted vertices, shape key
 deltas and bone positions in glTF coordinates), keep (body vertices to keep), head_texture, eye_texture,
-shell (glb), axes (TalkingHead bone axes), weights (bone heights for the shell), out (glb).
+shell (glb), weights (bone heights for the shell), out (glb).
 """
 
 import importlib.util
@@ -14,6 +14,9 @@ import sys
 
 import bpy
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import skeleton  # noqa: E402  (our own, next to this file)
 
 TO_BLENDER = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)     # glTF (x, y, z) -> Blender (x, -z, y)
 
@@ -69,7 +72,7 @@ def shell_weights(P, w):
 
 # bones the automatic weights leave out: fingers (the generated hands are mittens: they move with Hand),
 # face and helper bones, toe ends
-NO_HEAT = ("Hand", "Eye", "Orbicularis", "Jaw", "HeadTop_End", "Toe_End", "Breast", "Buttock")
+NO_HEAT = ("Hand", "Eye", "HeadTop_End", "Toe_End")
 
 
 SKIN_GLOSS = (0.62, 0.35)       # roughness, specular
@@ -82,7 +85,7 @@ def gloss(bsdf, roughness, specular):
 
 def matte(o):
     """Cloth and hair without gloss: the statue's texture already holds the photo's highlights, and a viewer's
-    rim light (TalkingHead's is strong) laid a white sheen over dark hair and clothes."""
+    rim light laid a white sheen over dark hair and clothes."""
     for m in o.data.materials:
         bsdf = m.node_tree.nodes.get("Principled BSDF") if m and m.use_nodes else None
         if bsdf:
@@ -473,7 +476,7 @@ def cut_hands(shell, rig, sides):
 
 def template_hands(body, rig, sides):
     """A copy of the template's hands (before the face fit moves the body), with their weights and the
-    template's UVs, and each hand bone's rest matrix and forearm length, to place them later."""
+    template's UVs, and each hand's joints, to place them later."""
     names = {g.index: g.name for g in body.vertex_groups}
     hand_w = np.zeros(len(body.data.vertices))
     for v in body.data.vertices:
@@ -498,9 +501,7 @@ def template_hands(body, rig, sides):
     for uv in [u for u in o.data.uv_layers if u.name != "UVMap"]:
         o.data.uv_layers.remove(uv)
     o.data.materials.clear()
-    ref = {s: (rig.data.bones[s + "Hand"].matrix_local.copy(),
-               (rig.data.bones[s + "ForeArm"].tail_local - rig.data.bones[s + "ForeArm"].head_local).length)
-           for s in sides}
+    ref = {s: hand_joints(rig, s) for s in sides}
     return o, ref
 
 
@@ -549,21 +550,136 @@ def match_wrist(o, shell, rig, side, sx):
         v.co = a + s * d + (px * k + c[0] * f) * u + (py * k + c[1] * f) * w
 
 
-def place_hands(o, rig, ref, tex_path, shell):
-    """Move each template hand onto this rig's hand bone (rest pose), scaled with the forearm."""
-    from mathutils import Matrix
+TAPER = (0.055, 0.004)    # m above the wrist: over this stretch a bare arm takes on the hand's own outline
+UNDER = 0.012             # m the arm runs on inside the hand's stub
+
+
+def _outline(q, grid, pct):
+    """Centre of a ring of 2D points and its radius in each direction of `grid`."""
+    c = (np.percentile(q, 97, axis=0) + np.percentile(q, 3, axis=0)) / 2
+    ang, rad = np.arctan2(*(q - c).T[::-1]), np.linalg.norm(q - c, axis=1)
+    gap = np.abs((ang[None] - grid[:, None] + np.pi) % (2 * np.pi) - np.pi)
+    out = np.array([np.percentile(rad[g < 0.35], pct) if (g < 0.35).sum() > 1 else np.nan for g in gap])
+    ok = np.isfinite(out)
+    return (c, np.interp(grid, grid[ok], out[ok], period=2 * np.pi)) if ok.sum() > len(grid) * 0.6 else None
+
+
+def join_wrist(o, shell, rig, side, sx):
+    """A bare arm runs into the template hand without a step: the statue's arm flares where its own hand began or
+    touched the hip, so its last centimetres are rebuilt, from the arm's outline above to the hand's at the wrist,
+    and the end tucks in just under the hand. False if there is too little arm to measure."""
+    fa, h = rig.data.bones[side + "ForeArm"], rig.data.bones[side + "Hand"]
+    a = np.array(h.head_local)
+    d = a - np.array(fa.head_local)
+    d /= np.linalg.norm(d)
+    u = np.cross(d, [0.0, 1.0, 0.0])
+    u /= np.linalg.norm(u)
+    w = np.cross(d, u)
+
+    def frame(ob):
+        X = np.array([v.co[:] for v in ob.data.vertices]) - a
+        return X @ d, np.c_[X @ u, X @ w]
+
+    grid = np.linspace(-np.pi, np.pi, 24, endpoint=False)
+    t, q = frame(o)
+    mine = np.array([v.co.x * sx > 0 for v in o.data.vertices])
+    first = t[mine].min()
+    ring = mine & (t < first + 0.014)
+    ts, qs = frame(shell)
+    near = np.linalg.norm(qs, axis=1) < 0.065
+    arm = near & (ts > -TAPER[0] - 0.012) & (ts < -TAPER[0] + 0.004)
+    if ring.sum() < 10 or arm.sum() < 12:
+        return False
+    to, at = _outline(q[ring], grid, 60), _outline(qs[arm], grid, 70)
+    if to is None or at is None:
+        return False
+    edge = np.percentile(t[ring], 60)              # the stub's own edge is a little slanted
+    move = (np.linalg.norm(qs, axis=1) < 0.12) & (ts > -TAPER[0]) & (ts < 0.08)      # torn scraps as well
+    end = max(float(np.percentile(ts[move & near], 98)), -0.01)
+    for i in np.nonzero(move)[0]:
+        x = float(ts[i])
+        if x > -0.03:                              # long or short, the arm ends just inside the hand
+            x = -0.03 + (min(x, end) + 0.03) / (end + 0.03) * (edge + UNDER + 0.03)
+        f = float(sstep(-TAPER[0], -TAPER[1], x))
+        c = (1 - f) * at[0] + f * to[0]
+        v = qs[i] - c
+        rad, ang = float(np.linalg.norm(v)), float(np.arctan2(v[1], v[0]))
+        goal = (1 - f) * np.interp(ang, grid, at[1], period=2 * np.pi)
+        goal += f * np.interp(ang, grid, to[1], period=2 * np.pi)
+        goal *= 1 - 0.02 * f - 0.15 * float(sstep(edge, edge + UNDER, x))
+        k = goal / max(rad, 1e-6) if rad > 0.55 * goal else 0.7        # the cap over the end stays inside
+        k = 1 + float(sstep(-TAPER[0], -TAPER[0] + 0.012, x)) * (k - 1)
+        p = c + v * k
+        shell.data.vertices[int(i)].co = a + x * d + p[0] * u + p[1] * w
+    shell.data.update()
+    return True
+
+
+CRUMB = 0.05              # m: a loose piece on an arm smaller than this is left over from a cut
+
+
+def drop_crumbs(shell, rig):
+    """Remove small loose pieces beside the arms: scraps of a cut that floated in the air when an arm rose."""
+    import bmesh
+
+    arms = {g.index for g in shell.vertex_groups if any(k in g.name for k in ("Arm", "Hand"))}
+    bm = bmesh.new()
+    bm.from_mesh(shell.data)
+    layer = bm.verts.layers.deform.verify()
+    seen, drop = set(), []
+    for v in bm.verts:
+        if v in seen:
+            continue
+        piece, todo = [], [v]
+        seen.add(v)
+        while todo:
+            x = todo.pop()
+            piece.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y not in seen:
+                    seen.add(y)
+                    todo.append(y)
+        P = np.array([x.co[:] for x in piece])
+        if np.linalg.norm(np.ptp(P, 0)) < CRUMB and np.mean(
+                [sum(w for g, w in x[layer].items() if g in arms) for x in piece]) > 0.3:
+            drop += piece
+    if drop:
+        print("CRUMBS", len(drop), "points removed")
+        bmesh.ops.delete(bm, geom=drop, context="VERTS")
+        bm.to_mesh(shell.data)
+    bm.free()
+
+
+def hand_joints(rig, side):
+    """The wrist and every finger joint of one hand (rest pose)."""
+    return {n.name: np.array(n.head_local) for n in rig.data.bones if n.name.startswith(side + "Hand")}
+
+
+def onto(A, B):
+    """Scale k, rotation R and shift t that bring the points A onto B (least squares): k * A @ R.T + t."""
+    a, b_ = A.mean(0), B.mean(0)
+    U, D, Vt = np.linalg.svd((B - b_).T @ (A - a))
+    S = np.array([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))])
+    R = (U * S) @ Vt
+    k = float((D * S).sum() / ((A - a) ** 2).sum())
+    return k, R, b_ - k * R @ a
+
+
+def place_hands(o, rig, ref, tex_path, shell, bare=False):
+    """Move each template hand onto this rig's finger joints (rest pose), so that the fingers bend at their
+    knuckles. (Going by the hand bone's own axes left the mesh turned about it, the bones beside the fingers.)"""
 
     for side, sx in (("Left", 1), ("Right", -1)):
         if side not in ref:
             continue
-        M0, fa0 = ref[side]
-        h, fa = rig.data.bones[side + "Hand"], rig.data.bones[side + "ForeArm"]
-        k = (fa.tail_local - fa.head_local).length / max(fa0, 1e-6)
-        M = h.matrix_local @ Matrix.Scale(k, 4) @ M0.inverted()
+        now = hand_joints(rig, side)
+        k, R, shift = onto(np.array([ref[side][n] for n in now]), np.array(list(now.values())))
         for v in o.data.vertices:
             if v.co.x * sx > 0:
-                v.co = M @ v.co
-        match_wrist(o, shell, rig, side, sx)
+                v.co = k * R @ np.array(v.co[:]) + shift
+        if not (bare and join_wrist(o, shell, rig, side, sx)):
+            match_wrist(o, shell, rig, side, sx)         # a cuff: the hand's stub fills it
     o.data.update()
     m = bpy.data.materials.new("hands")
     m.use_nodes = True
@@ -765,6 +881,27 @@ def cut_feet(shell, rig, opening, shoes):
     ankle_weights(shell, rig, planes)
 
 
+def wrist_weights(meshes, rig, sides):
+    """The end of the statue's arm and the template hand's stub inside it bend by one rule, how far a point lies
+    past the wrist; with weights of their own a gap opened between them in every bent wrist."""
+    for side in sides:
+        fa = rig.data.bones[side + "ForeArm"]
+        a, b_ = np.array(fa.head_local), np.array(rig.data.bones[side + "Hand"].head_local)
+        for o in meshes:
+            index = {g.name: g.index for g in o.vertex_groups}
+            fore = o.vertex_groups.get(side + "ForeArm") or o.vertex_groups.new(name=side + "ForeArm")
+            hand = o.vertex_groups.get(side + "Hand") or o.vertex_groups.new(name=side + "Hand")
+            fingers = {i for n, i in index.items() if n.startswith(side + "Hand") and n != side + "Hand"}
+            share = skeleton.past_wrist(np.array([v.co[:] for v in o.data.vertices]), a, b_)
+            for v in o.data.vertices:
+                w = {g.group: g.weight for g in v.groups}
+                both = w.get(fore.index, 0.0) + w.get(hand.index, 0.0)
+                if both < 1e-4 or fingers & w.keys():
+                    continue
+                hand.add([v.index], both * float(share[v.index]), "REPLACE")
+                fore.add([v.index], both * (1 - float(share[v.index])), "REPLACE")
+
+
 ANKLE_BLEND = 0.035   # m above the cut over which the statue's leg passes from the foot bone to its own weights
 
 
@@ -820,9 +957,9 @@ def cut_torn(o, before):
     print("TORN", len(torn), "edges,", len(faces), "faces removed")
 
 
-def repose(rig, meshes, targets, axes):
+def repose(rig, meshes, targets):
     """Turn the limbs from the photo's pose to the template's A-pose, bake that into the skinned meshes and
-    make it the rest pose; then roll every bone back to TalkingHead's reference axes."""
+    make it the rest pose; then every bone faces its way again."""
     bpy.context.view_layer.objects.active = rig
     for o in bpy.context.scene.objects:
         o.select_set(o is rig)
@@ -845,9 +982,7 @@ def repose(rig, meshes, targets, axes):
     bpy.ops.pose.select_all(action="SELECT")
     bpy.ops.pose.armature_apply(selected=False)
     bpy.ops.object.mode_set(mode="EDIT")
-    for name, ref_z in axes.items():
-        if name in rig.data.edit_bones:
-            rig.data.edit_bones[name].align_roll(ref_z)
+    skeleton.roll(rig.data.edit_bones)
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
@@ -872,7 +1007,7 @@ def main():
     for role, o in objs.items():
         set_shape(o, f[f"{role}/verts"], f[f"{role}/keys"])
 
-    # bones to the fitted positions, rolls back to TalkingHead's reference axes
+    # bones to the fitted positions, each facing its way (skeleton.py)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="EDIT")
     eb = rig.data.edit_bones
@@ -881,9 +1016,7 @@ def main():
     for name, h, t in zip(f["bones/names"], b(f["bones/head"]), b(f["bones/tail"]), strict=True):
         eb[str(name)].head = h
         eb[str(name)].tail = t
-    for name, ref_z in json.load(open(p["axes"])).items():
-        if name in eb:
-            eb[name].align_roll(ref_z)
+    skeleton.roll(eb)
     bpy.ops.object.mode_set(mode="OBJECT")
 
     # body: keep head and neck only, the head UV layer, the photo texture
@@ -996,16 +1129,18 @@ def main():
     mod = shell.modifiers.new("Armature", "ARMATURE")
     mod.object = rig
     if full:
-        repose(rig, [shell], p["apose"], json.load(open(p["axes"])))
+        repose(rig, [shell], p["apose"])
         if hands is not None:
-            place_hands(hands[0], rig, hands[1], p["hands"]["texture"], shell)
+            drop_crumbs(shell, rig)
+            place_hands(hands[0], rig, hands[1], p["hands"]["texture"], shell, p["hands"].get("bare"))
+            wrist_weights([shell, hands[0]], rig, sides)
         if feet is not None:                 # soles where the statue's feet stood: the floor stays put
             co = np.empty(len(shell.data.vertices) * 3)
             shell.data.vertices.foreach_get("co", co)
             shoes, opening = make_shoes(rig, feet, p["shoes"], float(co[2::3].min()))
             cut_feet(shell, rig, opening, shoes)
 
-    # the avatar is a bust, but players such as TalkingHead stand the lowest skinned point on the floor:
+    # the avatar is a bust, but many players stand the lowest skinned point on the floor:
     # two sub-millimetre triangles on the toes keep that point at the feet (full bodies have real feet)
     verts, faces = [], []
     if full:

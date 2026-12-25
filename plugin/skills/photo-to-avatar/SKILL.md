@@ -1,6 +1,6 @@
 ---
 name: photo-to-avatar
-description: Turn a photo of a person into a rigged, talking 3D avatar (GLB with Mixamo skeleton, 52 ARKit + 15 viseme blendshapes, ready for TalkingHead) with photo2avatar, then show it talking in the browser. Use when the user wants an avatar, a 3D model, a talking head or a lip-synced character from a photo or selfie.
+description: Turn a photo of a person into a rigged, talking 3D avatar (GLB with Mixamo skeleton, 52 ARKit + 15 viseme blendshapes and its own motions) with photo2avatar, then show it talking in the browser. Use when the user wants an avatar, a 3D model, a talking head or a lip-synced character from a photo or selfie.
 argument-hint: "[photo path]"
 ---
 
@@ -12,7 +12,7 @@ of this plugin do the work; this page is the playbook.
 
 ## Steps
 
-1. **Photo**: one person, face visible and roughly frontal, shoulders in the frame. If the user gave no
+1. **Photo**: one person, face visible and roughly frontal, shoulders in the frame (or head to toe). If the user gave no
    path, ask for one. Do not use photos of other people without the user saying they may.
 2. **Machine**: on the first use call `check_setup`.
    - "not installed yet": call `install` (clones the project into the plugin's data folder and runs
@@ -29,8 +29,8 @@ of this plugin do the work; this page is the playbook.
    say honestly how it came out (face likeness, hair, clothes).
 4. **Preview**: `preview_avatar(folder)` starts the viewer and opens the browser: photo, statue, and the
    avatar talking. The user can type a sentence in English or Turkish and press *Speak*.
-5. Hand over the path of `avatar.glb` and mention how to use it: TalkingHead
-   (`head.showAvatar({ url: "avatar.glb", body: "M", lipsyncLang: "en" })`), three.js, or any glTF viewer.
+5. Hand over the path of `avatar.glb` and mention how to use it: photo2avatar's own web player
+   (`photo2avatar/player/player.js`; see "Player" in the README), three.js, or any glTF viewer.
 
 ## Remote generation (`where="hf"`)
 
@@ -51,4 +51,5 @@ the EU, the UK or South Korea: say so before using it.
 - Output: `out/<photo name>/avatar.glb` next to the photo; `avatar/views.png` is the preview,
   `statue/` the textured mesh before rigging.
 - Lighting in the photo ends up in the texture; even, soft light gives the best skin.
-- Arms are part of the clothes and do not move; the face, eyes, jaw, head and neck do.
+- A head-to-toe photo gives a full body with moving arms, hands and legs. In a bust the arms are part of the
+  clothes and do not move; the face, eyes, jaw, head and neck do.

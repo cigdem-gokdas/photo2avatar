@@ -3,7 +3,7 @@ has made the A-pose the rest pose).
 
 Poses are given as world directions (Blender frame: z up, the avatar faces -y, its right side is -x) and
 solved into local bone rotations here, so they fit every avatar's proportions. Only the bones a motion
-needs get tracks: players such as TalkingHead keep driving the rest (breathing, eyes, the other arm).
+needs get tracks: the player keeps the rest going underneath (idle, eyes, the other arm).
 
     idle  (4 s loop)  breathing and a slight sway, for players without their own idle; full bodies
                       also lower their arms from the A-pose to hang beside the body
@@ -12,6 +12,7 @@ needs get tracks: players such as TalkingHead keep driving the rest (breathing, 
     nod   (1.5 s)     yes: two nods
     shake (1.5 s)     no: the head turns side to side
     ok    (3 s)       full body: the right hand up, thumb and index finger in a ring
+    handup, thumbsup, shrug, namaste  (3 s)   full body: held gestures
 """
 
 import math
@@ -285,6 +286,172 @@ def half_raised(rig) -> dict:
                        "RightForeArm": ("aim", fore, up), "RightHand": ("aim", fore, up)})
 
 
+def _palm(side, direction, across):
+    """Where the palm faces for a hand along `direction` with its thumb side towards `across`."""
+    n = across.cross(direction) if side == "Right" else direction.cross(across)
+    return n.normalized()
+
+
+def _curl_sign(rig, side) -> float:
+    """The sign of a turn about the knuckle line that bends this hand's fingers to its palm."""
+    b = rig.data.bones
+    tip, across = side + "HandMiddle4", _across(rig, side)
+    d = b[side + "HandMiddle1"].head_local - b[side + "Hand"].head_local
+    rest = b[tip].head_local.copy()
+    bent = solve(rig, {f"{side}HandMiddle1": ("curl", side + "Hand", 0.8, across.normalized())})
+    moved = _posed_heads(rig, bent, [tip])[tip] - rig.matrix_world @ rest
+    return 1.0 if moved.dot(_palm(side, d, across)) > 0 else -1.0
+
+
+def _fingers(rig, side, sign, angles: dict) -> dict:
+    """Targets that bend fingers by the given angles (radians per joint), each square to its own direction."""
+    b, t = rig.data.bones, {}
+    across = _across(rig, side)
+    palm = _palm(side, b[side + "HandMiddle1"].head_local - b[side + "Hand"].head_local, across)
+    for finger, joints in angles.items():
+        parent = side + "Hand"
+        first = b.get(f"{side}Hand{finger}1")
+        if first is None:
+            continue
+        axis = palm.cross(first.tail_local - first.head_local).normalized()
+        axis *= 1.0 if axis.dot(across) > 0 else -1.0
+        for j, a in enumerate(joints, 1):
+            bone = f"{side}Hand{finger}{j}"
+            if bone in rig.data.bones:
+                t[bone] = ("curl", parent, sign * a, axis)
+                parent = bone
+    return t
+
+
+FINGERS = ("Index", "Middle", "Ring", "Pinky")
+FIST_DEPTH = 0.26        # of the palm's length: how far before the knuckles' own depth the tips of a fist rest
+
+
+def _fist(rig, side) -> dict:
+    """Finger angles of a closed fist on this hand: the tips lie on the palm, neither in the air nor through it."""
+    b, out = rig.data.bones, {}
+    across, wrist = _across(rig, side), b[side + "Hand"].head_local
+    along = b[side + "HandMiddle1"].head_local - wrist
+    palm = _palm(side, along, across)
+    for finger in FINGERS:
+        p = [b[f"{side}Hand{finger}{j}"].head_local for j in (1, 2, 3, 4)]
+        axis = palm.cross(p[1] - p[0]).normalized()
+        if (Matrix.Rotation(0.5, 3, axis) @ (p[1] - p[0])).dot(palm) < 0:
+            axis = -axis
+        best = None
+        for a1 in (1.1, 1.2, 1.3, 1.4, 1.5):
+            for a2 in (1.2, 1.35, 1.5, 1.65, 1.8):
+                for a3 in (0.3, 0.5, 0.7, 0.9, 1.1):
+                    at, turn, depth = p[0].copy(), 0.0, []
+                    for j, a in enumerate((a1, a2, a3)):
+                        turn += a
+                        at += Matrix.Rotation(turn, 3, axis) @ (p[j + 1] - p[j])
+                        depth.append((at - p[0]).dot(palm) / along.length)
+                    off = abs(depth[2] - FIST_DEPTH) + max(0.0, FIST_DEPTH - depth[1])
+                    off += 0.04 * (abs(a1 - 1.45) + abs(a2 - 1.65) + abs(a3 - 0.8))
+                    if best is None or off < best[0]:
+                        best = (off, (a1, a2, a3))
+        out[finger] = best[1]
+    return out
+
+
+def _reach(rig, side, wrist, elbow_to) -> tuple:
+    """Directions of upper arm and forearm that bring the wrist to a point, the elbow towards `elbow_to`."""
+    b = rig.data.bones
+    sh = b[side + "Arm"].head_local
+    l1 = (b[side + "ForeArm"].head_local - sh).length
+    l2 = (b[side + "Hand"].head_local - b[side + "ForeArm"].head_local).length
+    v = wrist - sh
+    d = min(v.length, 0.98 * (l1 + l2))
+    v.normalize()
+    along = (d * d + l1 * l1 - l2 * l2) / (2 * d)
+    out = (elbow_to - v * elbow_to.dot(v)).normalized()
+    elbow = sh + v * along + out * math.sqrt(max(l1 * l1 - along * along, 0.0))
+    return elbow - sh, sh + v * d - elbow
+
+
+def _held(rig, name, pose: dict, half: dict, down, hold=42):
+    """One gesture: from the hanging arms over `half` to `pose`, held with a little life in it, and back."""
+    down = down or {}
+    names = set(pose) | set(half)
+    still = {k: q for k, q in down.items() if k not in names}
+    rest = {n: down.get(n, Quaternion()) for n in names}
+    alive = _blend(pose, rest | half, 0.05)
+    end = 18 + hold
+    return _key(rig, name, {0: rest | _hang(still, 0), 9: rest | half | _hang(still, 0.5), 18: pose | _hang(still, 1),
+                            18 + hold // 2: alive | _hang(still, 0.3), end: pose | _hang(still, 1),
+                            end + 10: rest | half | _hang(still, 0.5), end + 20: rest | _hang(still, 0)})
+
+
+def hand_up(rig, down=None):
+    """The right hand up beside the shoulder, palm to the front: a question, or "stop"."""
+    medial, fore = Vector((1.0, 0.0, 0.0)), Vector((-0.05, -0.2, 1.0))
+    pose = solve(rig, {"RightArm": ("aim", Vector((-0.62, -0.3, -0.5)), None), "RightForeArm": ("aim", fore, medial),
+                       "RightHand": ("aim", Vector((0.0, -0.05, 1.0)), medial)})
+    return _held(rig, "handup", pose, half_raised(rig), down)
+
+
+def thumbs_up(rig, down=None):
+    """The right fist in front of the chest, thumb up."""
+    b, up = rig.data.bones, Vector((0.0, 0.0, 1.0))
+    if "RightHandThumb1" not in b or "RightHandMiddle4" not in b:
+        return None
+    fore = Vector((0.5, -1.0, 0.45))
+    t = {"RightArm": ("aim", Vector((-0.35, -0.3, -0.9)), None), "RightForeArm": ("aim", fore, up),
+         "RightHand": ("aim", Vector((0.75, -0.8, 0.15)), up)}
+    t |= _fingers(rig, "Right", _curl_sign(rig, "Right"), _fist(rig, "Right"))
+    for j, d in ((1, (0.1, -0.35, 1.0)), (2, (0.0, -0.05, 1.0)), (3, (-0.05, 0.12, 1.0))):
+        t[f"RightHandThumb{j}"] = ("aim", Vector(d), None)
+    return _held(rig, "thumbsup", solve(rig, t), half_raised(rig), down)
+
+
+def shrug(rig, down=None):
+    """ "I don't know": shoulders up, forearms out, palms up, the head to one side."""
+    b, t, half = rig.data.bones, {}, {}
+    back = Vector((0.0, 1.0, 0.0))
+    for side, sx in (("Left", 1.0), ("Right", -1.0)):
+        fore = Vector((sx * 0.75, -0.75, 0.12))
+        t |= {side + "Shoulder": ("rot", _ry(-sx * 0.16)),
+              side + "Arm": ("aim", Vector((sx * 0.26, -0.05, -1.0)), None),
+              side + "ForeArm": ("aim", fore, back + Vector((sx, 0, 0))),
+              side + "Hand": ("aim", Vector((sx * 0.9, -0.6, 0.0)), back + Vector((sx, 0, 0)))}
+        ahead = Vector((sx * 0.35, -0.9, -0.5))
+        half |= {side + "Arm": ("aim", Vector((sx * 0.22, 0.0, -1.0)), None),
+                 side + "ForeArm": ("aim", ahead, Vector((0, 0, 1))), side + "Hand": ("aim", ahead, Vector((0, 0, 1)))}
+    if "Head" in b:
+        t["Head"] = ("rot", _ry(0.1) @ _rx(-0.03))
+    return _held(rig, "shrug", solve(rig, t), solve(rig, half), down, hold=26)
+
+
+def namaste(rig, down=None):
+    """Palms together in front of the chest, a small bow of the head."""
+    b, up, back = rig.data.bones, Vector((0.0, 0.0, 1.0)), Vector((0.0, 1.0, 0.0))
+    if "LeftHandMiddle1" not in b or "Spine2" not in b:
+        return None
+    hand = (b["LeftHandMiddle1"].head_local - b["LeftHand"].head_local).length
+    z = b["LeftArm"].head_local.z - 1.35 * hand - 0.06
+    near = [p.y for p in _body_points(rig) if abs(p.x) < 0.1 and z - 0.05 < p.z < z + 2 * hand]
+    y = min(near, default=b["Spine2"].head_local.y - 0.12) - 0.65 * hand
+    t, half = {}, {}
+    for side, sx in (("Left", 1.0), ("Right", -1.0)):
+        arm, fore = _reach(rig, side, Vector((sx * 0.2 * hand, y, z)), Vector((sx, 0.1, -0.55)))
+        t |= {side + "Arm": ("aim", arm, None), side + "ForeArm": ("aim", fore, back),
+              side + "Hand": ("aim", up + Vector((-sx * 0.04, 0, 0)), back)}
+        for finger, lean in zip(FINGERS, (-0.05, 0.0, 0.05, 0.12), strict=True):     # straight and side by side
+            for j in (1, 2, 3):
+                t[f"{side}Hand{finger}{j}"] = ("aim", up + back * lean, back)
+        for j, lean in ((1, 0.75), (2, 0.4), (3, 0.25)):                             # thumbs along the hands
+            t[f"{side}HandThumb{j}"] = ("aim", up + back * lean, None)
+        ahead = Vector((sx * 1.3 * hand, y - 0.5 * hand, z - 0.8 * hand))
+        arm, fore = _reach(rig, side, ahead, Vector((sx, 0.1, -0.7)))
+        turned = fore.normalized() + up * 0.6
+        half |= {side + "Arm": ("aim", arm, None), side + "ForeArm": ("aim", fore, back + up),
+                 side + "Hand": ("aim", turned, back + up)}
+    if "Head" in b:
+        t |= {"Neck": ("rot", _rx(0.06)), "Head": ("rot", _rx(0.16))}
+    return _held(rig, "namaste", solve(rig, t), solve(rig, half), down)
+
+
 def ok_sign(rig, down=None):
     """Full body: the right hand up in front of the shoulder, palm forward, thumb and index finger in a ring,
     the other fingers up. Finger bend directions and the thumb's reach are solved on this rig: the curl that
@@ -299,7 +466,7 @@ def ok_sign(rig, down=None):
         return None
     across = _across(rig, "Right").normalized()       # knuckle line: the fingers bend about it
     up = (b["RightHandMiddle1"].head_local - b["RightHand"].head_local).normalized()
-    palm = up.cross(across).normalized()
+    palm = _palm("Right", up, across)
 
     def fingers(sign, index):
         t = {}
@@ -313,9 +480,13 @@ def ok_sign(rig, down=None):
                     parent = bone
         return t
 
-    def thumb(a1, a2):
+    def thumb(a1, lift, a2):
+        """a1 swings the thumb in the palm's plane, lift brings it before the palm, a2 bends it."""
         t, parent = {}, "RightHand"
-        for j, (ax, a) in enumerate(((palm, a1), (across, a2), (across, 0.6 * a2)), 1):
+        out = Matrix.Rotation(a1, 3, palm) @ (b["RightHandThumb2"].head_local - b["RightHandThumb1"].head_local)
+        swing = Matrix.Rotation(lift, 3, out.cross(palm).normalized()) @ Matrix.Rotation(a1, 3, palm)
+        axis, angle = swing.to_quaternion().to_axis_angle()
+        for j, (ax, a) in enumerate(((axis, angle), (across, a2), (across, 0.6 * a2)), 1):
             bone = f"RightHandThumb{j}"
             if bone in b:
                 t[bone] = ("curl", parent, a, ax)
@@ -326,17 +497,26 @@ def ok_sign(rig, down=None):
     probe = {s_: _posed_heads(rig, solve(rig, arm | fingers(s_, (0.8, 0.8, 0.5))), ["RightHandIndex4"])
              for s_ in (1.0, -1.0)}
     sign = min(probe, key=lambda s_: probe[s_]["RightHandIndex4"].y)
-    best = None
-    for k in (0.8, 1.0, 1.2, 1.4):                    # how far the index finger bends, with the thumb's reach
-        base = arm | fingers(sign, (0.7 * k, 0.85 * k, 0.65 * k))
-        for a1 in (-0.8, -0.4, 0.0, 0.4, 0.8):
-            for a2 in (-0.8, -0.4, 0.0, 0.4, 0.8):
-                h = _posed_heads(rig, solve(rig, base | thumb(a1, a2)), ["RightHandThumb4", "RightHandIndex4"])
-                d = (h["RightHandThumb4"] - h["RightHandIndex4"]).length
-                if best is None or d < best[0]:
-                    best = (d, a1, a2, k)
-    k = best[3]
-    sign_pose = solve(rig, arm | fingers(sign, (0.7 * k, 0.85 * k, 0.65 * k)) | thumb(best[1], best[2]))
+    touch = 0.09 * (b["RightHandMiddle1"].head_local - b["RightHand"].head_local).length    # the pads' thickness
+
+    def gap(x):
+        k, *turns = x
+        h = _posed_heads(rig, solve(rig, arm | fingers(sign, (0.7 * k, 0.85 * k, 0.65 * k)) | thumb(*turns)),
+                         ["RightHandThumb4", "RightHandIndex4"])
+        return abs((h["RightHandThumb4"] - h["RightHandIndex4"]).length - touch) + 0.002 * sum(map(abs, turns))
+
+    # how far the index finger bends and the thumb's three turns: a coarse look, then down the slope
+    best = min((gap(x), x) for x in ((k, a1, 0.3, a2) for k in (0.9, 1.2) for a1 in (-0.6, 0.0, 0.6)
+                                     for a2 in (-0.6, 0.0, 0.6)))
+    for step in (0.3, 0.15, 0.08, 0.04):
+        for _ in range(3):
+            for i in range(4):
+                for way in (-step, step):
+                    x = tuple(v + way * (0.5 if i == 0 else 1.0) * (n == i) for n, v in enumerate(best[1]))
+                    if 0.7 <= x[0] <= 1.6 and abs(x[1]) <= 0.8 and 0 <= x[2] <= 1.0 and abs(x[3]) <= 1.0:
+                        best = min(best, (gap(x), x))
+    k, *turns = best[1]
+    sign_pose = solve(rig, arm | fingers(sign, (0.7 * k, 0.85 * k, 0.65 * k)) | thumb(*turns))
     left = {k: q for k, q in (down or {}).items() if k.startswith("Left")}
     rest = {n: (down or {}).get(n, Quaternion()) for n in sign_pose}
     half = rest | half_raised(rig) | _hang(left, 0.5)
@@ -412,5 +592,6 @@ def add_motions(rig, full: bool) -> list[str]:
         made += [wave(rig, down).name, turn(rig, down).name]
         ok = ok_sign(rig, down)
         made += [ok.name] if ok else []
+        made += [a.name for a in (f(rig, down) for f in (hand_up, thumbs_up, shrug, namaste)) if a]
     _rest(rig)
     return made

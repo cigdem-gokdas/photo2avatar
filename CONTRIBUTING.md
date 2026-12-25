@@ -35,7 +35,8 @@ Run the checks before you open a PR. Do not run GPU or Blender jobs in tests tha
 - `photo2avatar/post/`: mesh clean-up, alignment and texture.
 - `photo2avatar/rig/`: face rig and skeleton fitting.
 - `photo2avatar/blender/`: scripts that run inside Blender (headless), not imported by the CLI process.
-- `photo2avatar/viewer/`: the browser viewer (`photo2avatar view`).
+- `photo2avatar/player/`: our web player (`player.js`) and its lip sync (`lips.js`, tested in Node by `tests/test_player.py`).
+- `photo2avatar/viewer/`: the page around it (`photo2avatar view`).
 - `plugin/`: the Claude Code plugin (skill and MCP server).
 - `tests/`, `examples/` (synthetic inputs only), `docs/`, `scripts/`.
 

@@ -5,11 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>photo2avatar</title>
 <link rel="stylesheet" href="viewer.css">
-<!-- three.js (MIT) and TalkingHead (MIT, pinned commit) from jsDelivr -->
+<!-- three.js (MIT) from jsDelivr; the player is our own, in ../player -->
 <script type="importmap">{"imports":{
  "three":"https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js/+esm",
- "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/",
- "talkinghead":"https://cdn.jsdelivr.net/gh/met4citizen/TalkingHead@7dfb8c08d76ade04d399c9f93347d606cfa426f1/modules/talkinghead.mjs"}}</script>
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/"}}</script>
 </head>
 <body>
 <header>
@@ -42,6 +41,7 @@
           <option value="upper">upper body</option>
           <option value="full">full</option>
         </select>
+        <select id="mood" aria-label="mood"></select>
         <select id="motion" aria-label="motion" hidden></select>
         <button type="button" id="play" hidden>Play</button>
       </div>

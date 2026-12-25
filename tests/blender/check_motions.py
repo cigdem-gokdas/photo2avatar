@@ -30,8 +30,37 @@ out["hands_out"] = min(abs(pb[s + "Hand"].head.x) for s in ("Left", "Right"))
 m._rest(rig)
 ad.action = bpy.data.actions["ok"]
 sc.frame_set(30)
+ok_palm = (pb["RightHandIndex1"].head - pb["RightHandPinky1"].head).cross(
+    pb["RightHandMiddle1"].head - pb["RightHand"].head).normalized()
+out["ok_thumb_front"] = (pb["RightHandThumb4"].head - pb["RightHandIndex1"].head).dot(ok_palm)
 out["ok_tip_gap"] = (pb["RightHandThumb4"].head - pb["RightHandIndex4"].head).length
 out["ok_hand_up"] = pb["RightHand"].head.z - pb["RightArm"].head.z
+m._rest(rig)
+
+
+def bone(name, end="head"):
+    return getattr(pb[name], end).copy()
+
+
+ad.action = bpy.data.actions["thumbsup"]
+sc.frame_set(18)
+palm = (bone("RightHand") + bone("RightHandMiddle1")) / 2
+out["thumb_up"] = bone("RightHandThumb4").z - bone("RightHandThumb1").z
+out["fist"] = max((bone(f"RightHand{f}4") - palm).length for f in ("Index", "Middle", "Ring", "Pinky"))
+m._rest(rig)
+ad.action = bpy.data.actions["namaste"]
+sc.frame_set(18)
+out["palms_apart"] = (bone("LeftHandMiddle1") - bone("RightHandMiddle1")).length
+out["fingers_up"] = bone("LeftHandMiddle4").z - bone("LeftHand").z
+m._rest(rig)
+ad.action = bpy.data.actions["shrug"]
+sc.frame_set(18)
+out["shrug_wide"] = bone("LeftHand").x - bone("RightHand").x
+out["shoulders_up"] = bone("LeftArm").z - rig.data.bones["LeftArm"].head_local.z
+m._rest(rig)
+ad.action = bpy.data.actions["handup"]
+sc.frame_set(18)
+out["handup"] = bone("RightHand").z - bone("RightArm").z
 m._rest(rig)
 ad.action = bpy.data.actions["nod"]
 sc.frame_set(7)

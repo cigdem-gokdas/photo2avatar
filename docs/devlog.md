@@ -424,3 +424,26 @@ never showed:
   threshold left the half-way tones between hair and skin, which drew a contour. The threshold is lower and the
   paint reaches two points into the skin next door. Small patches of hair that moved and shone with the face
   are found by position, since a texture seam doubles its points.
+
+## Our own player and skeleton
+
+Until here the viewer was TalkingHead, and the template carried its rig, weights and bone axes. Both are gone; the
+code for them was written new, from what an avatar has to do, not from that project's source.
+
+- **Player** (`photo2avatar/player`). three.js's mixer averages clips that move the same bone, so a wave over an idle
+  loop is half a wave. Our player samples the clips itself and lays them over each other: rest, idle, motions
+  fading in and out, the head's own turns. A manual clock and a seed make every check repeatable.
+- **Lips**. Turkish needs one table; English about ninety spelling rules. Words are placed over the parts of a
+  recording that are not silent, which a plain stretch over its length got wrong at every pause.
+- **Tone mapping**. Film curves shifted the shirts' blue towards cyan; the neutral one stays nearest the photo.
+- **Skeleton**. The base mesh marks its joints with cubes; the markers of the spine crowd the waist, so the back is
+  divided by our own shares. How bones face is one rule instead of a table of 60 vectors.
+- **Weights**. Bone heat alone gave the chin to the neck and let fingers pull each other. Three rules on top fix
+  that. A bare arm's last 5 cm are rebuilt to run into the hand's own outline (the statue flares where its own hand
+  began), and arm end and hand bend by the same rule, so a bent wrist shows neither step nor gap.
+- **Hands**. The finger bones were scaled with the face, the hand mesh with the forearm: up to 18% apart, so fingers
+  bent beside their knuckles. Both now follow the forearm, and the mesh
+  is laid on all finger joints at once; going by the hand bone's axes had left it turned by some 25 degrees, which
+  showed only when an OK ring that measured closed was open in the picture.
+- **Gestures**. Fingers curl square to their own direction: bent about the knuckle line, which is slanted, the index
+  finger of a fist stuck out. The angles of a fist are searched per hand, so that the tips rest on the palm.

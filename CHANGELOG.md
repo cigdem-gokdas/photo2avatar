@@ -8,7 +8,10 @@ First usable version.
   landmarks), shape generation with TripoSG (own MIT implementation of the networks, sampler and surface
   extraction; MIT weights), Blender clean-up with metric scale, UVs and the photo as texture, face template
   fitted to the shape (52 ARKit + 15 Oculus visemes, eyes, teeth, tongue, lashes), Mixamo skeleton with eye
-  bones, GLB compressed to ~3 MB. Loads in TalkingHead, lip-syncs and blinks.
+  bones, GLB compressed to ~3 MB.
+- Full bodies from head-to-toe photos: joints from the photo, hands with fingers, shoes.
+- Our own skeleton and skin weights, ten motions inside the GLB, and our own web player (`photo2avatar/player`) with
+  Turkish and English lip sync, blinks, gaze and moods.
 - `--where hf`: shape from the TripoSG, TRELLIS or Hunyuan3D-2.1 Hugging Face Space, oriented automatically
   (experimental).
 - `photo2avatar view`: local page with the photo, the statue and the avatar talking in English or Turkish.

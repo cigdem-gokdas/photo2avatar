@@ -6,17 +6,20 @@
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/cigdem-gokdas/photo2avatar/blob/main/notebooks/colab.ipynb)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![TalkingHead'de konuşan üç avatar](examples/talking.gif)
+![Konuşan üç avatar](examples/talking.gif)
 
 ![Fotoğraf ve avatar yan yana](examples/before_after.jpg)
 
-> Durum: geliştirme aşamasında. `build` tek fotoğraftan TalkingHead'de konuşan ve göz kırpan bir GLB
-> üretiyor, `view` onu Türkçe ya da İngilizce konuşturuyor; bir Claude Code eklentisi ikisini de yönetiyor.
+> Durum: geliştirme aşamasında. `build` tek fotoğraftan konuşan, göz kırpan ve hareket eden bir GLB üretiyor,
+> `view` onu Türkçe ya da İngilizce konuşturuyor; bir Claude Code eklentisi ikisini de yönetiyor.
 
 Açık görüntüden-3B modelleri (TripoSG, Hunyuan3D, TRELLIS) güzel bir *heykel* üretir; iskeleti, yüz
-ifadesi yoktur, konuşamaz. photo2avatar bu heykeli kullanılabilir bir avatara çevirir: Mixamo adlı iskelet,
-52 ARKit + 15 Oculus viseme şekli ve [TalkingHead](https://github.com/met4citizen/TalkingHead) ile
-doğrudan konuşan bir GLB.
+ifadesi yoktur, konuşamaz. photo2avatar bu heykeli kullanılabilir bir avatara çevirir:
+
+- kişiye oturtulmuş, parmaklı ve gözlü **kendi iskeletimiz** (Mixamo kemik adlarıyla)
+- 52 ARKit yüz şekli + konuşma için 15 ağız şekli
+- dosyanın içinde on hareket: nefes, baş sallama, el sallama, kendi etrafında dönme, OK, başparmak, omuz silkme, namaste ...
+- **kendi web oynatıcımız**: Türkçe ve İngilizce dudak senkronu, göz kırpma, bakış, ruh hali (yalnız three.js ister)
 
 ```bash
 git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
@@ -60,7 +63,7 @@ GPU yok mu? `--where hf` ya da Colab kullanın.
    ```bash
    uv run photo2avatar view out/ben         # http://127.0.0.1:8765/ : bir cümle yaz, hareketleri dene
    ```
-6. **Kullan:** `out/ben/avatar.glb` tek bir dosyadır; TalkingHead, three.js, Blender ya da oyun motorunda açılır.
+6. **Kullan:** `out/ben/avatar.glb` tek bir dosyadır; kendi oynatıcımızda, three.js, Blender ya da oyun motorunda açılır.
    Kodu güncelledikten sonra `uv run python scripts/rebuild.py out/ben` şekli koruyup dokuyu ve iskeleti
    yaklaşık bir dakikada yeniler.
 
@@ -68,24 +71,42 @@ Fotoğrafın bilgisayarında kalır (`--where hf` seçmezsen) ve `out/` klasör�
 
 ## Tüm vücut (ilk sürüm)
 
-Baştan ayağa çekilmiş bir fotoğraf (kollar yanlardan biraz açık) tüm vücut avatarı verir: TalkingHead'in
-ayakta duruş pozlarını alır, el kaldırma, başparmak, omuz silkme ve namaste jestlerini oynar. Eklemler
+Baştan ayağa çekilmiş bir fotoğraf (kollar yanlardan biraz açık) ayakta duran, dönen ve el hareketleri yapan bir
+tüm vücut avatarı verir. Eklemler
 MediaPipe Pose ile fotoğraftan, derinlikleri heykelin kesitinden bulunur; heykel Blender'ın ısı ağırlıklarıyla
 iskelete bağlanır, kollar ve bacaklar A-pozuna çevrilip dinlenme pozu yapılır. Üretilen eller kesilip yerine
 şablonun parmaklı elleri takılır, rengi ön kollardan alınır. Fotoğrafta gövdeye ya da eteğe değen kollar
 uyarı verir; avatar yine çıkar ama değdiği yerde dokuda iz kalabilir. Henüz zayıf: etek ve uzun dökümlü saç
 hareketi. Ayrıntılar İngilizce README'de.
 
-![Tam boy fotoğraflar ve TalkingHead'deki avatarları](examples/full_body.jpg)
+![Tam boy fotoğraflar ve avatarları](examples/full_body.jpg)
 
 ## Hareketler
 
-Her avatarın GLB dosyasında kendi animasyonları var, Blender'da o avatarın ölçülerine göre üretilir: herkes
-için `idle` (nefes ve hafif salınım), `nod` (evet, baş sallama) ve `shake` (hayır), tam vücutlar için `wave`
-(sağ el yukarıda, avuç önde, el sallama), `turn` (küçük adımlarla kendi etrafında bir tur) ve `ok` (baş ve işaret
-parmağı halka). Tam vücutlar A-pozunda kurulur; animasyonlar kolları gövdenin yanına indirir. Bunlar sıradan glTF animasyonları: three.js, model-viewer,
-Blender ya da bir oyun motoru doğrudan oynatır. Görüntüleyicideki hareket menüsü bunları TalkingHead içinde,
-onun kendi jestlerinin yanında oynatır.
+Her avatarın GLB dosyasında kendi animasyonları var, Blender'da o avatarın ölçülerine göre üretilir: herkes için
+`idle` (nefes ve hafif salınım), `nod` (evet) ve `shake` (hayır); tam vücutlar için `wave` (el sallama), `turn` (küçük
+adımlarla kendi etrafında bir tur), `ok`, `handup` (el kaldırma), `thumbsup` (başparmak), `shrug` (omuz silkme) ve
+`namaste`. Bunlar sıradan glTF animasyonları: three.js, model-viewer, Blender ya da bir oyun motoru doğrudan oynatır.
+
+## Oynatıcı
+
+Oynatıcı kendi sayfanıza koyabileceğiniz küçük bir modüldür (`photo2avatar/player/`: `player.js` ve `lips.js`);
+sayfada three.js'den başka bir şey istemez:
+
+```js
+import { Player } from "./player/player.js";
+const p = new Player(document.getElementById("stage"));
+await p.load("avatar.glb");
+p.say("Merhaba!", { lang: "tr" });      // tarayıcının sesi ya da { audio: birAudioBuffer }
+p.play("wave");  p.mood("happy");  p.view("upper");
+```
+
+Türkçe yazıldığı gibi, harf harf okunur; İngilizce için yazım kuralları var; sayılar yazıya çevrilir. p, b ve m'de
+dudaklar gerçekten kapanır. Ses dosyası verirseniz kelimeler yalnız ses duyulan yerlere yerleşir. Ayrıntılar
+İngilizce README'de.
+
+Kemik ve şekil adları yaygın düzene uyar; dosya [TalkingHead](https://github.com/met4citizen/TalkingHead) gibi başka
+oynatıcılarda da kullanılabilir.
 
 ## Arka uçlar ve lisanslar
 
@@ -118,8 +139,8 @@ denetle, üret, önizle, hata olursa ne yapılır) ve dört araçlı küçük bi
 bırakılır.
 
 Diğer modeller ve varlıklar: BiRefNet (MIT), MediaPipe (Apache-2.0), MakeHuman / MPFB varlıkları (CC0),
-TalkingHead'in MPFB iskeleti ve ağırlıkları (CC0, Mika Suominen; kemik eksen tablosu MIT lisanslı eklentiden
-okunur), sıkıştırma için glTF-Transform (MIT, `npx` ile çalışır).
+sıkıştırma için glTF-Transform (MIT, `npx` ile çalışır), web oynatıcısında three.js (MIT). İskelet, deri ağırlıkları,
+hareketler, dudak senkronu ve oynatıcı photo2avatar'ın kendisinindir.
 
 Yüz kalıptan gelir: MPFB insanı (CC0) MediaPipe'ın 478 noktasıyla heykelin yüzüne uydurulur; saç ve
 giysi heykelin kendi yüzeyidir. Ayrıntılar İngilizce README'de ("Face rig and skeleton").
