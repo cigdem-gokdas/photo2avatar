@@ -53,5 +53,6 @@ the EU, the UK or South Korea: say so before using it.
 - Lighting in the photo ends up in the texture; even, soft light gives the best skin.
 - A head-to-toe photo gives a full body with moving arms, hands and legs. Where an arm or a leg touches something,
   the photo's pose is kept and only face, head and trunk move; `pose="free"` moves the limbs, at the risk of tears.
-  A face in the shade: `light=2`. In a bust the arms are part of the
+  A face in the shade: `light=2`. For a better likeness from the side, offer `photo2avatar setup-head` once
+  (about 5 GB of disk): it fits a head to the photo, and builds use it by themselves from then on. In a bust the arms are part of the
   clothes and do not move; the face, eyes, jaw, head and neck do.

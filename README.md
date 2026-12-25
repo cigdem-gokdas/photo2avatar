@@ -89,7 +89,7 @@ the same image and seed each denoising step agrees with the original to fp16 pre
 steps with guidance 7 the rounding differences grow, and the final shapes differ by about 0.4% of their
 size. This is an engineering note, not legal advice.
 
-Other models and assets: BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter (Apache-2.0),
+Other models and assets: GNM head model (Apache-2.0, optional, downloaded by `setup-head`), BiRefNet (MIT), MediaPipe face landmarker and selfie segmenter (Apache-2.0),
 MakeHuman / MPFB assets (CC0: the template body, skin, eyes, and the `shoes05` sneaker; MakeHuman clothes
 released as CC0 in 2020 by Data Collection AB, Joel Palmius and Jonas Hauquier), glTF-Transform for compression
 (MIT, run with `npx`), three.js in the web player (MIT). The skeleton, its skin weights, the motions, the lip sync
@@ -287,6 +287,17 @@ git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
 uv sync --extra triposg            # torch, transformers, diso ... ; TripoSG weights (MIT) come on first run
 uv run photo2avatar doctor
 ```
+
+Optional, for a better likeness from the side:
+
+```bash
+uv run photo2avatar setup-head     # once; about 5 GB of disk with the models
+```
+
+A single photo says little about a face's depth, so by default the relief comes mostly from a typical head. With this
+step [GNM](https://github.com/google/GNM) (Google, code and weights Apache-2.0) fits a head to the photo, in an
+environment of its own: 2 minutes more per build on the CPU, 6 GB of RAM. Builds use it by themselves once it is
+there (`--head auto|gnm|template`), and fall back to the typical head if it does not fit.
 
 `doctor` checks the GPU and which backends fit in its VRAM, the CUDA toolkit, PyTorch, Blender 4.2+,
 ONNX Runtime on CUDA, the MPFB extension with its CC0 asset packs, Node.js, ffmpeg, free disk space and RAM, and says how to fix

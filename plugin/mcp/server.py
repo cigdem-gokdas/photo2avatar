@@ -153,7 +153,7 @@ def install(update: bool = False) -> str:
 
 @mcp.tool()
 def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backend: str = "triposg",
-                 seed: int = 42, pose: str = "auto", light: float = 1.0) -> list:
+                 seed: int = 42, pose: str = "auto", light: float = 1.0, head: str = "auto") -> list:
     """Turn one photo of a person into a rigged, talking avatar.glb: Mixamo skeleton with eye bones, 52 ARKit
     and 15 viseme blendshapes, ~3 MB, with its own motions. ~3 minutes on an 8 GB NVIDIA GPU.
 
@@ -166,13 +166,15 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
     pose: full bodies: "auto" keeps the photo's pose when an arm or a leg touches something, "keep" always,
         "free" makes the limbs movable even then (seams can tear).
     light: brighter colours for a photo taken in the shade, e.g. 2.
+    head: "gnm" fits a head to the photo for the face's own relief (needs `photo2avatar setup-head` once, 6 GB of
+        RAM, 2 more minutes), "template" does not, "auto" does when it is set up.
     Returns the log, the output paths and a preview (front, three-quarter, side, back)."""
     img = Path(image_path).expanduser().resolve()
     if not img.is_file():
         return [f"no such file: {img}"]
     out = Path(out_dir).expanduser().resolve() if out_dir else img.parent / "out" / img.stem
     args = ["build", str(img), "-o", str(out), "--where", where, "--backend", backend, "--seed", str(seed),
-            "--pose", pose, "--light", str(light)]
+            "--pose", pose, "--light", str(light), "--head", head]
     try:
         code, log = run(args, img.parent, 3600, extra="triposg" if where == "local" else "hf")
     except (RuntimeError, subprocess.TimeoutExpired) as e:

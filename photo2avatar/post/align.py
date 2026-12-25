@@ -193,11 +193,13 @@ class FaceWarp:
 
 BAND_ROUNDS = 60
 DEPTH_MOVE = 0.028           # m a point of the face moves forwards or back at most
+PERSONAL = 0.9               # the same for a head fitted to the person's own photo
 HUMAN = 0.65                 # share of the relief taken from a well-formed head, the rest from the photo's landmarks
 
 
 def reshape_face(V: np.ndarray, warp: FaceWarp, lm: np.ndarray, photo: np.ndarray,
-                 head: np.ndarray | None = None, faces: np.ndarray | None = None) -> np.ndarray:
+                 head: np.ndarray | None = None, faces: np.ndarray | None = None, share: float = HUMAN
+                 ) -> np.ndarray:
     """Vertices with the face in the photo's own proportions. The image-to-3D model draws a full body in one go,
     and the face, a few pixels wide there, comes out as somebody else's: too narrow, the nose too long. Squeezing
     the photo onto it (FaceWarp alone) keeps that wrong face; here the statue moves instead, by the same warp.
@@ -205,7 +207,8 @@ def reshape_face(V: np.ndarray, warp: FaceWarp, lm: np.ndarray, photo: np.ndarra
     warp: statue -> photo; lm: (478, 3) landmarks on the statue, NaN where none; photo: (478, 3) the photo's
     landmarks in pixels, the third column MediaPipe's depth (smaller is nearer); head: the same landmarks on a
     well-formed head (the template), for the relief: generated faces are flat, with little more than half the depth
-    from the nose to the jaw's corners, and MediaPipe's depths from one picture fall short as well; faces: the
+    from the nose to the jaw's corners, and MediaPipe's depths from one picture fall short as well; share: how much
+    of the relief is the head's, all but a little if it was fitted to this very person; faces: the
     triangles, to smooth the band beside the face, which the move squeezes."""
     from scipy.interpolate import RBFInterpolator
 
@@ -227,7 +230,7 @@ def reshape_face(V: np.ndarray, warp: FaceWarp, lm: np.ndarray, photo: np.ndarra
         ok[468:] = False
         s, R, t = umeyama(head[ok], at[ok])
         ok[:468] = np.isfinite(head[:468]).all(1)
-        z[ok] = HUMAN * (s * head[ok] @ R.T + t)[:, 2] + (1 - HUMAN) * z[ok]
+        z[ok] = share * (s * head[ok] @ R.T + t)[:, 2] + (1 - share) * z[ok]
     use = seen if head is None else seen & ok
     # where the statue's face lies as a whole; its outline often sits on hair, so by the median
     dz = z - lm[:, 2]

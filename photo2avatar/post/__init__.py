@@ -19,7 +19,7 @@ from PIL import Image
 
 from .. import blender
 from ..blender.limbs import Limbs
-from .align import FaceWarp, fit_projection, landmarks_3d, match_outline, reshape_face
+from .align import HUMAN, PERSONAL, FaceWarp, fit_projection, landmarks_3d, match_outline, reshape_face
 from .clean import clean
 from .light import face_gain, relit
 from .texture import make_texture, mask_hands, save_png
@@ -104,8 +104,10 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         tpl = ensure_template()
         warp = FaceWarp(proj, geo.landmarks[:, :2], lm_px)
         F = np.asarray(c.mesh.faces)
+        own = prep / "head.npz"               # a head fitted to the photo, if there is one
+        head = np.load(own)["landmarks"] if own.exists() else tpl.landmarks()
         V = reshape_face(c.mesh.vertices, warp, landmarks_3d(c.mesh, geo.landmarks[:, :2], proj),
-                         np.array(face_meta["landmarks"], float), tpl.landmarks(), F)
+                         np.array(face_meta["landmarks"], float), head, F, PERSONAL if own.exists() else HUMAN)
         V = match_outline(V, F, proj, rgba[..., 3] / np.iinfo(np.uint8).max, lm_px)
         c.mesh = trimesh.Trimesh(V, F, process=False)
         c.mesh, crown = round_crown(c.mesh, landmarks_3d(c.mesh, lm_px, proj), tpl)

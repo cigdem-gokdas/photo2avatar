@@ -12,6 +12,9 @@ First usable version.
 - Full bodies from head-to-toe photos: joints from the photo, hands with fingers, shoes.
 - The face takes the photo's own proportions; the skin beside it and a crown flattened by sunglasses are filled to match.
 - Side light is evened out on the face, faces get a real head's relief, and the head follows the photo's silhouette.
+- Optional `photo2avatar setup-head`: a head fitted to the photo with Google's GNM (Apache-2.0) gives the face its own
+  relief; builds use it when it is set up (`--head auto|gnm|template`).
+- One clean surface under the jaw and down the neck, where statue and face template used to cross.
 - `--pose auto|keep|free`: a full body whose arms or legs touch something keeps the photo's pose, or is cut free on
   request. `--light` for photos taken in the shade.
 - Our own skeleton and skin weights, ten motions inside the GLB, and our own web player (`photo2avatar/player`) with

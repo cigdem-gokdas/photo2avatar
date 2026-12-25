@@ -22,6 +22,7 @@ from .. import blender
 from ..post import BROWS, EAR_L, EAR_R, load_landmarks
 from ..post.texture import save_png, welded
 from .fit import CHIN, HOLE_INSET_M, Fit, fit, regions, sstep
+from .jaw import END, chin_front, clean_neck, hidden_skin, settle, spare, to_end, under_jaw
 from .shoes import SHOE_ASSET, build_shoes, shoe_colour
 from .template import Template, ensure_template
 from .texture import (
@@ -40,6 +41,7 @@ HAIR_LABEL = 1           # prep's part labels
 FACE_LABEL = 3
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
+SKIN_LAY_M = 0.02         # ... and beside it bare skin is laid onto the template over this distance
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
 NECK_R = 0.062           # m from the neck's axis: template below the neck joint further out is shoulder
 SKIN_MIN_SAT = 0.15      # forearm texels that count as skin for the hands' colour
@@ -89,6 +91,8 @@ def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict,
     X, T = f.verts["body"], tpl.data["body/tris"]
     keep_t = T[reg["keep"][T].all(1)]
     cover = reg["inside"] & (reg["oval_d"] > HOLE_INSET_M)
+    if "jaw" in reg:
+        cover |= reg["jaw"]
     face_mesh = trimesh.Trimesh(X, keep_t, process=False)
     eyes = trimesh.Trimesh(f.verts["eyes"], tpl.data["eyes/tris"], process=False)
     V = statue.vertices
@@ -105,10 +109,18 @@ def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict,
     agree = over[i1] & ((statue.vertex_normals * nrm[i1]).sum(1) > -0.2)
     E = eyes.vertices
     d2, _ = cKDTree(np.vstack([E, eyes.triangles_center])).query(V)
-    gone = (agree & (d1 < COVER_M)) | (d2 < EYE_COVER_M)
+    limit, low = np.full(len(pts), COVER_M), np.zeros(len(pts), bool)
+    if "jaw" in reg:                                  # down the neck both surfaces lie together: no gap beyond the last
+        y = np.r_[tpl.data["body/verts"][used, 1], tpl.data["body/verts"][edges, 1].mean(1),
+                  tpl.data["body/verts"][keep_t, 1].mean(1)]
+        low = np.r_[reg["jaw"][used], reg["jaw"][edges].any(1), reg["jaw"][keep_t].any(1)]
+        limit[low] = np.interp(y[low], [reg["chin_y"] - 0.012, reg["chin_y"] - 0.002], [0.008, COVER_M])
+    gone = (agree & (d1 < limit[i1])) | (d2 < EYE_COVER_M)
     if hair is not None:
         gone &= ~hair
-    keep = ~gone[statue.faces].any(1)
+    # on the neck a face goes only when all of it is covered: the two surfaces have to overlap there
+    neck = low[i1]
+    keep = ~((gone & ~neck)[statue.faces].any(1) | gone[statue.faces].all(1))
     # drop small islands left inside the face
     # (statue vertices are split along UV seams: label components on the position-welded mesh)
     sub, _ = welded(trimesh.Trimesh(statue.vertices, statue.faces[keep], process=False))
@@ -119,12 +131,15 @@ def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict,
     return keep
 
 
-def dive_shell(statue: trimesh.Trimesh, keep: np.ndarray, body: trimesh.Trimesh) -> trimesh.Trimesh:
+def dive_shell(statue: trimesh.Trimesh, keep: np.ndarray, body: trimesh.Trimesh, skin: np.ndarray | None = None
+               ) -> trimesh.Trimesh:
     """The statue with its cut edge (the border of the faces in `keep`) taken under the template surface
     `body`: SHELL_DIVE_M behind it at the edge, fading to no change SHELL_DIVE_FADE_M away. Depths are measured
     from the template itself, not from the statue: the face is fitted to the statue only to within a
     millimetre or so, and an edge pushed a fixed distance in from the statue was left in front of the face
-    wherever the fit came out deeper, a jagged step that rendered as a dark crack along the seam."""
+    wherever the fit came out deeper, a jagged step that rendered as a dark crack along the seam.
+    `skin`: vertices of bare skin; they are laid onto the template's clean cheek as well, along
+    its normals; the folds of the statue there looked like flakes along the face."""
     out = statue.copy()
     weld, inv = welded(statue)
 
@@ -151,6 +166,14 @@ def dive_shell(statue: trimesh.Trimesh, keep: np.ndarray, body: trimesh.Trimesh)
     push = np.where(over, np.clip(((V[near] - c) * n).sum(1) + depth, 0, None), 0.0)
     Vn = V.copy()
     Vn[near] -= push[:, None] * n
+    if skin is not None:
+        i = np.nonzero(skin & (to_edge < SKIN_LAY_M))[0]
+        if len(i):
+            c, dist, tri = trimesh.proximity.closest_point(body, V[i])
+            n = body.face_normals[tri]
+            depth = SHELL_DIVE_M * (1 - sstep(0.0, SHELL_DIVE_FADE_M, to_edge[i]))
+            w = (1 - sstep(0.5 * SKIN_LAY_M, SKIN_LAY_M, to_edge[i])) * (1 - sstep(0.5 * COVER_M, COVER_M, dist))
+            Vn[i] += (w * (((c - Vn[i]) * n).sum(1) - depth))[:, None] * n
     # coincident copies (UV seams) move together
     _, first = np.unique(inv, return_index=True)
     Vn = Vn[first][inv]
@@ -378,6 +401,7 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     X, T = f.verts["body"], tpl.data["body/tris"]
     head = trimesh.Trimesh(X, T[reg["keep"][T].all(1)], process=False)
     c, d, t = trimesh.proximity.closest_point(head, V)
+    under = reg["under"][head.faces].any(1)[t] if "under" in reg else np.zeros(len(V), bool)
     w = smoothstep(0.012, 0.005, d) * (np.einsum("ij,ij->i", N, head.face_normals[t]) > 0.2)
     ears, cx = lm[[EAR_L, EAR_R]], float(lm[[EAR_L, EAR_R], 0].mean())
     brow = float(np.nanmean(lm[BROWS, 1]))
@@ -398,6 +422,8 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
             w[mine] *= (smoothstep(0.0, 0.015, brow - V[:, 1])
                         * smoothstep(ear[2] - 0.018, ear[2] - 0.004, V[:, 2]))[mine]
         w[mine & ~(ok & (V[:, 2] > ear[2] - np.where(on_ear, 0.062, 0.035)))] = 0
+    # under the jaw folds face every way, and all of it that lies on the template is skin
+    w[under] = np.maximum(w, smoothstep(0.015, 0.009, d))[under]
     w *= (V[:, 1] > lm[CHIN, 1] - 0.05) & ~seen
     if not (w > 0).any():
         return None
@@ -447,6 +473,12 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     reg = regions(tpl)
     names = list(tpl.data["bones/names"])
     reg["keep"] &= neck_column(tpl.data["body/verts"], tpl.data["bones/head"][names.index("Neck")])
+    jaw = under_jaw(tpl, reg)
+    reg["keep"] &= ~spare(f.verts["body"], tpl.data["body/tris"], tpl, reg, jaw, statue, hair_at)
+    jaw &= reg["keep"]
+    f.verts["body"] = settle(f.verts["body"], tpl.data["body/tris"], jaw, reg, statue, hair_at)
+    reg["jaw"] = jaw & (to_end(f.verts["body"], tpl.data["body/tris"], reg["keep"], jaw) > END)
+    reg["under"] = jaw
     skin = bare_skin(statue, f, tpl, reg, prep_dir, post, lm, hair_at)
     if skin is not None:
         paint_skin(statue, *skin)
@@ -477,7 +509,11 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     keep_faces = shell_faces(statue, f, tpl, reg, hair)
     body = trimesh.Trimesh(f.verts["body"], tpl.data["body/tris"][reg["keep"][tpl.data["body/tris"]].all(1)],
                            process=False)
-    shell = dive_shell(statue, keep_faces, body).submesh([np.where(keep_faces)[0]], append=True)
+    bare = None
+    if skin is not None:                              # on the neck the template already lies on the statue
+        kept = np.nonzero(reg["keep"])[0]
+        bare = (skin[0] > 0.5) & ~hair & ~reg["under"][kept[cKDTree(f.verts["body"][kept]).query(statue.vertices)[1]]]
+    shell = dive_shell(statue, keep_faces, body, bare).submesh([np.where(keep_faces)[0]], append=True)
 
     # stand on the skeleton's feet: viewers frame a person of real height
     lift = np.zeros(3) if full or keep else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
@@ -504,12 +540,13 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     bad = ~np.isfinite(lm).all(1)
     geo_px[bad] = photo_px[bad]
     photo_map = FaceWarp(proj.after(1.0, lift), geo_px, photo_px)
-    save_png(head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=f.lid,
+    head = head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=f.lid,
                           eye_ring=reg["eye_ring"] & (f.lid < 0.05),
                           side=tpl.data["body/verts"][:, 0].astype(float), size=tex,
                           photo=PhotoSource.load(prep_dir), photo_map=photo_map,
-                          alpha=rgba[..., 3] * face_rim(np.asarray(Image.open(prep_dir / "parts.png")))),
-             work / "head.png")
+                          alpha=rgba[..., 3] * face_rim(np.asarray(Image.open(prep_dir / "parts.png"))))
+    head = clean_neck(head, T, tpl.head_uv, X, reg["under"] | hidden_skin(tpl, reg), chin_front(tpl, reg))
+    save_png(head, work / "head.png")
 
     eye_dir = tpl.mpfb_data / "eyes" / "materials"
     cands = {p.stem.removesuffix("_eye"): eye_texture_iris(p) for p in sorted(eye_dir.glob("*_eye.png"))}

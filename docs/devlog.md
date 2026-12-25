@@ -472,3 +472,8 @@ code for them was written new, from what an avatar has to do, not from that proj
   the generated skull narrowed above the brows, and hair lay flatter than it does.
 - **A mushroom.** Filling a crown with one centimetre of hair for everybody made cropped hair bulge over the temples:
   the thickness is now measured round the temples.
+- **Your own depth.** The typical relief is right on average and wrong for everybody. GNM, Google's parametric head,
+  is fitted to the photo's landmarks, and the photo's 478 points are cast onto it; near the outline, where the rays
+  graze the cheek, the nearest skin facing the camera counts instead. It is optional: it wants Python 3.12 and 6 GB.
+- **A flap under the chin.** Below the jaw two skins crossed, the statue's and the template's, and strips of either
+  came to the front. The template is now laid onto the statue there and replaces it down to the neck (`rig/jaw.py`).

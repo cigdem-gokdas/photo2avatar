@@ -82,6 +82,20 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 1
     for w in r.warnings:
         print(f"  warning: {w}", file=sys.stderr)
+    from .prep import head
+
+    (out / "prep" / "head.npz").unlink(missing_ok=True)       # of an earlier build
+    if args.head == "gnm" or (args.head == "auto" and head.installed()):
+        print("  fitting a head to the face with GNM (~2 min on the CPU)")
+        try:
+            print(f"  head within {100 * head.fit_head(out / 'prep'):.1f}% of the face's width of the photo")
+        except (head.HeadError, *CAUGHT) as e:
+            if args.head == "gnm":
+                print(f"photo2avatar build: {e}", file=sys.stderr)
+                return 1
+            print(f"  warning: {e}; the face gets the template's relief instead", file=sys.stderr)
+    elif args.head == "auto":
+        print("  tip: `photo2avatar setup-head` once, and faces get their own relief instead of a typical one")
     from .backends import triposg
 
     spec = BACKENDS[args.backend]
@@ -162,6 +176,21 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_setup_head(args: argparse.Namespace) -> int:
+    from .prep import head
+
+    if head.installed():
+        print(f"already set up: {head.env_dir()}")
+        return 0
+    try:
+        head.install()
+    except (head.HeadError, OSError) as e:
+        print(f"photo2avatar setup-head: {e}", file=sys.stderr)
+        return 1
+    print(f"set up in {head.env_dir()}; the models (2 GB) come with the first build")
+    return 0
+
+
 def cmd_view(args: argparse.Namespace) -> int:
     import time
 
@@ -215,7 +244,13 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--pose", choices=["auto", "keep", "free"], default="auto",
                    help="full bodies: keep the photo's pose (head and face move), or free the arms and legs for "
                         "motions such as a wave; auto (default) keeps the pose when an arm or a leg touches something")
+    b.add_argument("--head", choices=["auto", "gnm", "template"], default="auto",
+                   help="where the face's depth comes from: a head fitted to the photo with GNM (see setup-head) or "
+                        "the template; auto (default) uses GNM when it is set up")
     b.set_defaults(func=cmd_build)
+
+    sh = sub.add_parser("setup-head", help="set up GNM, which fits a head to the photo (optional, ~5 GB of disk)")
+    sh.set_defaults(func=cmd_setup_head)
 
     pr = sub.add_parser("prep", help="photo -> cut-out, eye-levelled square crop + face landmarks")
     pr.add_argument("image", help="input photo")

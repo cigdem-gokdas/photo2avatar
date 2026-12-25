@@ -29,6 +29,11 @@ uv run photo2avatar build examples/inputs/ayla.jpg   # -> out/ayla/avatar.glb (~
 uv run photo2avatar view out/ayla  # fotoğraf | heykel | konuşan avatar, tarayıcıda (Türkçe / İngilizce)
 ```
 
+Yandan da daha çok benzesin istersen bir kez `uv run photo2avatar setup-head` çalıştır (modellerle birlikte yaklaşık
+5 GB disk). [GNM](https://github.com/google/GNM) (Google, kodu ve ağırlıkları Apache-2.0) fotoğrafa bir kafa oturtur;
+yüzün derinliği tipik bir kafadan değil senin fotoğrafından gelir. Her üretim işlemcide 2 dakika uzar, 6 GB RAM ister.
+Kuruluysa kendiliğinden kullanılır (`--head auto|gnm|template`), tutmazsa tipik kafaya döner.
+
 GPU yok mu? `--where hf` ya da Colab kullanın.
 
 ## Kendi avatarını yap, adım adım
@@ -141,7 +146,7 @@ denetle, üret, önizle, hata olursa ne yapılır) ve dört araçlı küçük bi
 `check_setup`, `install`, `build_avatar`, `preview_avatar`. `sudo` gerektiren kurulumlar her zaman size
 bırakılır.
 
-Diğer modeller ve varlıklar: BiRefNet (MIT), MediaPipe (Apache-2.0), MakeHuman / MPFB varlıkları (CC0),
+Diğer modeller ve varlıklar: GNM kafa modeli (Apache-2.0, isteğe bağlı, `setup-head` indirir), BiRefNet (MIT), MediaPipe (Apache-2.0), MakeHuman / MPFB varlıkları (CC0),
 sıkıştırma için glTF-Transform (MIT, `npx` ile çalışır), web oynatıcısında three.js (MIT). İskelet, deri ağırlıkları,
 hareketler, dudak senkronu ve oynatıcı photo2avatar'ın kendisinindir.
 

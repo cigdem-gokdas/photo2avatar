@@ -180,6 +180,18 @@ def check_triposg() -> Check:
                                                  "run (~7.5 GB)"))
 
 
+def check_head(free: float | None = None) -> Check:
+    from .prep import head
+
+    if not head.installed():
+        return Check("GNM head (optional)", OK, "not set up; `photo2avatar setup-head` gives faces their own relief")
+    ram = total_ram_gb() if free is None else free
+    if ram is not None and ram < head.NEED_GB:
+        return Check("GNM head (optional)", WARN, f"set up, but the fit needs {head.NEED_GB:.0f} GB of RAM",
+                     "Without it the template head's relief is used.")
+    return Check("GNM head (optional)", OK, "set up")
+
+
 def check_onnx_gpu() -> Check:
     if importlib.util.find_spec("onnxruntime") is None:
         return Check("ONNX Runtime", FAIL, "not installed", "Reinstall photo2avatar.")
@@ -340,7 +352,7 @@ def run_checks(runner: Runner = run) -> list[Check]:
     blender, bver = check_blender(runner)
     return [
         check_python(), gpu, check_backends(vram), check_cuda_toolkit(runner), check_torch(), check_triposg(),
-        check_onnx_gpu(),
+        check_head(), check_onnx_gpu(),
         check_gles(),
         blender, check_mpfb(bver), check_node(runner), check_ffmpeg(runner), check_disk(), check_ram(),
     ]
