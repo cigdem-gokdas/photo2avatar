@@ -289,13 +289,16 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
         if back_of_head is not None:
             # and the back of the skull down to the nape: behind the ears, within the head's width
             nape_y, ear_z, cx, half_w = back_of_head
+            if hair_seen.sum() > 50:                  # long hair: as far down the back as it is seen beside the neck
+                nape_y = min(nape_y, float(np.percentile(V[hair_seen, 1], 1)))
             target |= ~known & (V[:, 1] > nape_y) & (V[:, 2] < ear_z) & (np.abs(V[:, 0] - cx) < half_w)
             # not hair where the photo's outline is bare: the cheek and ear on that side, the neck below
+            nape = back_of_head[0]
             bare, inset = bare_outline(solid, parts, uv)
             inset = inset * np.ptp(V[:, 1]) / max(np.ptp(uv[:, 1]), 1e-6)            # pixels -> metres
             side = (V[:, 2] > ear_z) | ((inset < EAR_STICKS_OUT) & (V[:, 2] > ear_z - EAR_DEPTH))
             seeds[~known & bare & side & (V[:, 1] < hair_above_y)] = 1
-            seeds[~known & bare & on_neck(V, nape_y, cx, ear_z, half_w)] = 1
+            seeds[~known & bare & on_neck(V, nape, cx, ear_z, half_w)] = 1
         seeds[target & (seeds != 1)] = 0
     is_hair = hidden.spread(graph, seeds) == 0 if (seeds == 0).any() else np.zeros(n, bool)
     # everything else: seen points by their colour, points facing away by their row, the rest (and what lies
@@ -320,7 +323,10 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
         there = arm[iy, ix]
         front = there & known
         if front.sum() > 20:
-            deep = np.percentile(V[front, 2], 90) - V[:, 2]
+            # behind the arm's own front there: a forearm often points forwards, its elbow lies far back
+            _, j = cKDTree(uv[front]).query(uv[there], k=9)
+            deep = np.full(n, np.inf)
+            deep[there] = np.median(V[front, 2][j], 1) - V[there, 2]
             on = there & (deep < 2.4 * r / scale)
             # the hip beside the arm can be as near: only the piece of surface the arm itself is made of
             e = weld.edges_unique[on[weld.edges_unique].all(1)]
@@ -364,6 +370,8 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
             own = hidden.neighbour_mean(weld, own, 20)
         near = known & (lab == g) & ~glare & (
             np.linalg.norm(hidden.to_lab(vc) - hidden.to_lab(own), axis=1) < hidden.OFFSET_MAX)
+        if g == 0:                                    # a hairline's mixed pixels greyed the hair behind it
+            near &= np.abs(hidden.to_lab(vc)[:, 0] - hidden.to_lab(own)[:, 0]) < hidden.HAIR_LIGHT * hidden.LIGHT_WEIGHT
         colours[g] = own
         if near.any():
             off = hidden.shade_offsets(weld, vc - own, near, hidden.OFFSET_REACH[int(g > 0 and mats.skin[g - 1])])

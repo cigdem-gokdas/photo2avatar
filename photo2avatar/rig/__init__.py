@@ -391,7 +391,27 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     uv = np.asarray(statue.visual.uv)
     col = bilinear(tex, np.c_[uv[:, 0] * tex.shape[1], (1 - uv[:, 1]) * tex.shape[0]])
     _, j = cKDTree(V[ref]).query(V, k=min(60, int(ref.sum())))
-    return w, np.median(col[ref][j], 1)
+    tone = np.median(col[ref][j], 1)
+    # hair colour often ends between two points, a little into the skin next door: a thin line was left
+    # there. Two rings of points that look like skin are taken in (a texture seam doubles its points).
+    like = np.abs(np.log((col + 0.02) / (tone + 0.02))).max(1) < 0.3
+    _, at = np.unique(V.round(6), axis=0, return_inverse=True)
+    at = at.ravel()
+    e = at[statue.edges_unique]
+    x = np.zeros(at.max() + 1)
+    np.maximum.at(x, at, w)
+
+    def ring(x, f):
+        y = x.copy()
+        f.at(y, e[:, 0], x[e[:, 1]])
+        f.at(y, e[:, 1], x[e[:, 0]])
+        return y
+
+    wide = ring(ring(x, np.maximum), np.maximum)
+    whole = ring(wide, np.maximum)                      # and gaps up to six points wide are closed
+    for _ in range(3):
+        whole = ring(whole, np.minimum)
+    return np.where(like, np.maximum(w, wide[at]), np.maximum(w, whole[at])), tone
 
 
 def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path, tex: int = 2048) -> dict:

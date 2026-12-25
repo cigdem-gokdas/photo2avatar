@@ -30,6 +30,10 @@ SAME_SKIN = 18.0             # ... and skin, whose shade varies most, up to this
 SKIN_PARTS = (2, 3)
 ODD_SHARE = 0.4              # a group with this small a share of another's rows may be its cloth in odd light
 SHADOW_TINT = 0.06           # chromaticity distance up to which a darker group is another's cloth in shadow
+SAME_CLOTH_LIGHT = 0.55      # one garment's darker side has at least this share of its brighter side's light
+STRAND_REACH = 0.04          # of the body's height round the labelled hair where its colour is still hair ...
+STRAND_COLOUR = 14.0         # ... within this Lab distance
+HAIR_LIGHT = 14.0            # hair at the hairline lighter or darker than its own colour by more is mixed with skin
 SEED_MARGIN = 0.97           # row vote needed to fix a point's material; closer to a border the surface decides
 CREASE_COST = 25.0           # how much longer a step across a sharp concave crease counts
 CREASE_ANGLE = (0.2, 0.9)    # rad: a concave bend starts to count, counts fully
@@ -156,10 +160,10 @@ class Materials:
         return out
 
 
-def join_lighting(groups: list, lab: np.ndarray, size: np.ndarray, tint: np.ndarray, where: list) -> list:
-    """Drop groups that are only a larger group's cloth in odd light: the inside of an arm in deep shadow (the
-    same tint, darker), a shoulder in a rim light (lighter, with less colour). They show on one outline while
-    the other outline of the same rows shows the larger group. Their pieces find a material again later."""
+def join_lighting(groups: list, lab: np.ndarray, size: np.ndarray, tint: np.ndarray, where: list) -> dict[int, int]:
+    """{group: the group it belongs to} for groups that are only a larger group's cloth in odd light: the inside
+    of an arm in deep shadow (the same tint, darker), a shoulder in a rim light (lighter, with less colour). They
+    show on one outline while the other outline of the same rows shows the larger group."""
     rows = [size[g].sum() for g in groups]
 
     def opposite(g, big):
@@ -173,7 +177,7 @@ def join_lighting(groups: list, lab: np.ndarray, size: np.ndarray, tint: np.ndar
     def mean(x, g):
         return np.average(x[g], axis=0, weights=size[g])
 
-    out = []
+    out = {}
     for i, g in enumerate(groups):
         for j, big in enumerate(groups):
             if i == j or rows[i] > ODD_SHARE * rows[j] or opposite(g, big) < 0.5 * rows[i]:
@@ -182,20 +186,45 @@ def join_lighting(groups: list, lab: np.ndarray, size: np.ndarray, tint: np.ndar
             shadow = a[0] < b[0] and np.linalg.norm(mean(tint, g) - mean(tint, big)) < SHADOW_TINT
             glare = a[0] > b[0] and np.linalg.norm(a[1:]) < np.linalg.norm(b[1:])
             if shadow or glare:
+                out[i] = j
                 break
-        else:
-            out.append(g)
     return out
 
 
-def group_pieces(lab: np.ndarray, size: np.ndarray, bare: np.ndarray, tint: np.ndarray, where: list,
-                 least: int) -> tuple[np.ndarray, list[list[int]]]:
+def two_sides(pieces: np.ndarray, rgb: np.ndarray, size: np.ndarray, bare: np.ndarray, tint: np.ndarray,
+              where: list) -> list[list[int]]:
+    """The pieces in groups to start from: light from one side (a window, the sun) makes the two outlines of one
+    garment differ in brightness, not in tint, so such a pair at the same rows is one material."""
+    groups = [[int(i)] for i in pieces]
+    lum = rgb.sum(1)
+    for i in pieces:
+        for j in pieces:
+            (k, side, i0, i1), (kj, sj, j0, j1) = where[i], where[j]
+            if side != 0 or (kj, sj) != (k, 1) or max(bare[i], bare[j]) > 0.5:
+                continue
+            both = min(i1, j1) - max(i0, j0)
+            if both < 0.5 * min(size[i], size[j]) or np.linalg.norm(tint[i] - tint[j]) > SHADOW_TINT:
+                continue
+            if min(lum[i], lum[j]) < SAME_CLOTH_LIGHT * max(lum[i], lum[j]):
+                continue
+            a, b = (next(g for g in groups if x in g) for x in (i, j))
+            if a is not b:
+                a += b
+                groups.remove(b)
+    return groups
+
+
+def group_pieces(lab: np.ndarray, rgb: np.ndarray, size: np.ndarray, bare: np.ndarray, tint: np.ndarray,
+                 where: list, least: int) -> tuple[np.ndarray, list[list[int]]]:
     """Material index of each piece and the pieces that define each material. Pieces of at least `least` rows
     are grouped by colour, the closest pair first. A shorter one (a fold's shadow, the first rows under an
-    armpit) joins the material it looks like, or else the piece next to it on the same outline."""
+    armpit) joins the material it looks like, or else the piece next to it on the same outline; cloth never
+    joins skin while there is another cloth."""
     long = np.nonzero(size >= min(least, size.max()))[0]
-    groups = [[int(i)] for i in long]
-    c, m, b = lab[long].copy(), size[long].copy(), bare[long].copy()
+    groups = two_sides(long, rgb, size, bare, tint, where)
+    c = np.array([np.average(lab[g], axis=0, weights=size[g]) for g in groups])
+    m = np.array([size[g].sum() for g in groups])
+    b = np.array([np.average(bare[g], weights=size[g]) for g in groups])
     while len(groups) > 1:
         d = np.linalg.norm(c[:, None] - c[None], axis=2) + np.diag(np.full(len(c), np.inf))
         d = d / np.where((b[:, None] > 0.5) & (b[None] > 0.5), SAME_SKIN, SAME_MATERIAL)
@@ -209,17 +238,24 @@ def group_pieces(lab: np.ndarray, size: np.ndarray, bare: np.ndarray, tint: np.n
         groups[i] += groups[j]
         c, m, b = np.delete(c, j, 0), np.delete(m, j), np.delete(b, j)
         del groups[j]
-    groups = join_lighting(groups, lab, size, tint, where)
+    into = join_lighting(groups, lab, size, tint, where)
+    kept = [i for i in range(len(groups)) if i not in into]
+    of = np.full(len(lab), -1)
+    for i, members in enumerate(groups):
+        while i in into:                                        # always to a larger one, so this ends
+            i = into[i]
+        of[members] = kept.index(i)
+    groups = [groups[i] for i in kept]
     c = np.array([np.average(lab[g], axis=0, weights=size[g]) for g in groups])
     b = np.array([np.average(bare[g], weights=size[g]) for g in groups])
-    of = np.full(len(lab), -1)
-    for g, members in enumerate(groups):
-        of[members] = g
     for i in sorted(np.nonzero(of < 0)[0], key=lambda i: -size[i]):
         d = np.linalg.norm(c - lab[i], axis=1) / np.where((b > 0.5) & (bare[i] > 0.5), SAME_SKIN, SAME_MATERIAL)
+        alike = (b > 0.5) == (bare[i] > 0.5)
+        if alike.any():
+            d = np.where(alike, d, np.inf)
         k, side, i0, i1 = where[i]
         beside = [j for j, (kj, sj, j0, j1) in enumerate(where) if (kj, sj) == (k, side) and (j1 == i0 or j0 == i1)
-                  and of[j] >= 0]
+                  and of[j] >= 0 and np.isfinite(d[of[j]])]
         if d.min() > 1 and beside:
             of[i] = of[min(beside, key=lambda j: np.linalg.norm(lab[j] - lab[i]))]
         else:
@@ -505,11 +541,22 @@ def find_stripes(rgba: np.ndarray, parts: np.ndarray, mats: Materials) -> dict[i
     return {int(g): s for g, (_, s) in best.items()}
 
 
+def runs(row: np.ndarray) -> list[tuple[int, int]]:
+    """[start, end) of the stretches of equal values."""
+    cuts = [0, *(np.nonzero(np.diff(row))[0] + 1), len(row)]
+    return [(int(a), int(b)) for a, b in zip(cuts[:-1], cuts[1:], strict=True)]
+
+
 def one_garment(mats: Materials, stripes: dict[int, Stripes]) -> None:
     """Pieces of a striped garment whose outline happens to run along one of its stripes were read as a
     material of their own (a magenta sleeve): give them back to the garment (in place)."""
+    short = SPOT_HEIGHT * mats.height
     for g, s in stripes.items():
-        span = np.concatenate([t.y0 + np.nonzero(r == g)[1] for t, r in zip(mats.tracks, mats.rows, strict=True)])
+        span = [(t.y0 + a, t.y0 + b) for t, rows in zip(mats.tracks, mats.rows, strict=True) for r in rows
+                for a, b in runs(r) if r[a] == g and b - a > short]
+        if not span:
+            continue
+        top, end = min(a for a, _ in span), max(b for _, b in span)
         own = to_lab((mats.colour[g] + s.profile).clip(0, 1))
         for k in range(len(mats.colour)):
             c = to_lab(mats.colour[k])
@@ -517,15 +564,75 @@ def one_garment(mats: Materials, stripes: dict[int, Stripes]) -> None:
                     to_lab(mats.colour[g]) - c) > 3 * SAME_MATERIAL:
                 continue
             for t, rows in zip(mats.tracks, mats.rows, strict=True):
-                for r in rows:
-                    cuts = [0, *(np.nonzero(np.diff(r))[0] + 1), len(r)]
-                    for i0, i1 in zip(cuts[:-1], cuts[1:], strict=True):
+                old = rows.copy()
+                wide = np.median(np.subtract(t.b, t.a)) > 0.1 * mats.height if t.a else False
+                for side, r in enumerate(rows):
+                    for a, b in runs(old[side]):
                         # only as low as the garment: not black socks too
-                        if r[i0] != k or t.y0 + i0 < span.min() or t.y0 + i1 - 1 > span.max():
+                        if old[side, a] != k or t.y0 + a < top or t.y0 + b > end:
                             continue
+                        if wide and b - a > short and (old[1 - side, a:b] == k).mean() > 0.5:
+                            continue                            # both sides of the body: a skirt, trousers
                         # its shadow just under the hem lies on the garment below
-                        under = i0 > 0 and i1 < len(r) and r[i0 - 1] == g and i1 - i0 < SPOT_HEIGHT * mats.height
-                        r[i0:i1] = r[i1] if under else g
+                        under = a > 0 and b < len(r) and old[side, a - 1] == g and b - a < short
+                        r[a:b] = old[side, b] if under else g
+
+
+def hair_and_strands(rgba: np.ndarray, parts: np.ndarray, height: float) -> np.ndarray:
+    """The hair's pixels and those of its colour close by: the part labels end a little inside long hair, and the
+    rest of it on the outline was read as a dark garment."""
+    hair = parts == HAIR_PART
+    core = hair & (rgba[..., 3] > 0.9)
+    if core.sum() < 100:
+        return hair
+    reach = max(int(STRAND_REACH * height), 1)
+    close = ndimage.distance_transform_edt(~hair) <= reach
+    lab = to_lab(rgba[close][:, :3])
+    out = hair.copy()
+    c = to_lab(np.median(rgba[core][:, :3], 0))
+    out[close] |= np.linalg.norm((lab - c) / [LIGHT_WEIGHT, 1, 1], axis=1) < STRAND_COLOUR
+    return out
+
+
+def split_arms(ts: list[Track], ids: np.ndarray, mat: list[np.ndarray], skin: np.ndarray) -> None:
+    """Rows where a bare arm still touches the body belong to the stretch above, whose outline there is the arm:
+    the back got a band of skin across the shirt. Such rows go to the tracks below, each its own (in place)."""
+    xx = np.arange(ids.shape[1])
+    # the lowest split first: one arm often comes free some rows above the other
+    for u in sorted(range(len(ts)), key=lambda k: -(ts[k].y0 + len(ts[k].a))):
+        top = ts[u]
+        n = len(top.a)
+        end = top.y0 + n
+        kids = [k for k, t in enumerate(ts) if k != u and t.y0 == end and len(t.a) > 2
+                and t.a[0] < top.b[-1] and t.b[0] > top.a[-1]]
+        if not 2 <= len(kids) <= 3:
+            continue
+        kids.sort(key=lambda k: ts[k].a[0])
+        body = max(kids, key=lambda k: ts[k].b[0] - ts[k].a[0])
+        shirt = np.bincount(mat[body][:, :10].ravel()).argmax()
+        if skin[shirt]:
+            continue
+        for side, k in ((0, kids[0]), (1, kids[-1])):
+            if k == body or not skin[mat[k][side, 0]]:
+                continue
+            x = ts[body].a[0] if side == 0 else ts[body].b[0]
+            i = n
+            while i > 0 and skin[mat[u][side, i - 1]] and top.y0 + i > end - 0.12 * ids.shape[0]:
+                i -= 1
+                row = ids[top.y0 + i]
+                row[(row == u) & ((xx < x) if side == 0 else (xx >= x))] = k
+                mat[u][side, i] = shirt
+                if side == 0:
+                    ts[k].a.insert(0, top.a[i])
+                    ts[k].b.insert(0, x)
+                    top.a[i] = x
+                else:
+                    ts[k].a.insert(0, x)
+                    ts[k].b.insert(0, top.b[i])
+                    top.b[i] = x
+            if i < n:
+                ts[k].y0 = top.y0 + i
+                mat[k] = np.concatenate([np.repeat(mat[k][:, :1], n - i, 1), mat[k]], 1)
 
 
 def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray,
@@ -537,7 +644,7 @@ def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray,
         return None
     height = float(np.ptp(rows) + 1)
     h = max(int(round(WINDOW * height)), 4)
-    skip = ndimage.binary_dilation(parts == HAIR_PART, iterations=3) | (rgba[..., 3] < 0.5)
+    skip = ndimage.binary_dilation(hair_and_strands(rgba, parts, height), iterations=3) | (rgba[..., 3] < 0.5)
     cut, arms, hands = part_arms(solid, pose)
     ts, ids = tracks(cut)
     skin = np.isin(parts, SKIN_PARTS).astype(float)[..., None]
@@ -560,7 +667,8 @@ def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray,
     if not pieces:
         return None
     tint = np.array([q[1] / (q[1].sum() + 0.02) for q in pieces])
-    of, groups = group_pieces(np.array([q[0] for q in pieces]), np.array([q[2] for q in pieces], float),
+    of, groups = group_pieces(np.array([q[0] for q in pieces]), np.array([q[1] for q in pieces]),
+                              np.array([q[2] for q in pieces], float),
                               np.array(bare), tint, where, 2 * h)
     size = np.array([q[2] for q in pieces], float)
     colour = np.array([np.average([pieces[i][1] for i in g], axis=0, weights=size[g]) for g in groups])
@@ -575,6 +683,7 @@ def read_materials(rgba: np.ndarray, parts: np.ndarray, solid: np.ndarray,
             if (mat[k][side] < 0).all():
                 other = mat[k][1 - side]
                 mat[k][side] = np.where(other >= 0, other, big)
+    split_arms(ts, ids, mat, is_skin)
     _, (iy, ix) = ndimage.distance_transform_edt(ids < 0, return_indices=True)
     whole = behind = ids[iy, ix]
     if hands.any():

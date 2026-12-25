@@ -51,3 +51,16 @@ def test_relabel_hair_takes_a_lit_fringe_but_not_a_hat_or_a_mug():
     out = relabel_hair(lab, rgb, chin_y=40)
     assert (out[10:20, 15:30] == 1).all()
     assert (out[2:10, 5:15] == 5).all() and (out[50:58, 5:15] == 5).all()
+
+
+def test_forehead_labelled_hair_goes_back_to_the_face():
+    from photo2avatar.prep.mask import settle_hairline
+
+    rgb = np.zeros((200, 200, 3), np.uint8)
+    labels = np.zeros((200, 200), np.uint8)
+    rgb[20:60, 60:140], labels[20:75, 60:140] = [60, 45, 35], 1
+    rgb[60:160, 60:140], labels[75:160, 60:140] = [205, 165, 140], 3
+    out = settle_hairline(rgb, labels, 120)
+    assert (out[62:75, 65:135] == 3).all() and (out[20:58, 60:140] == 1).all()
+    rgb[20:60, 60:140] = [215, 190, 165]                          # blond hair close to the skin's colour: no guess
+    assert (settle_hairline(rgb, labels, 120) == labels).all()

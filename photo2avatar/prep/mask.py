@@ -85,3 +85,29 @@ def isolate_person(alpha: np.ndarray, labels: np.ndarray, face_box, margin_px: f
     total = float(alpha.sum())
     removed = 1 - float(out.sum()) / total if total > 0 else 0.0
     return MaskResult(out.astype(np.float32), max(removed, 0.0), True)
+
+
+HAIRLINE_REACH = 0.3         # of the face's height: how far from the face's skin a wrong hair label is looked for
+HAIRLINE_CONTRAST = 30.0     # Lab distance between skin and hair below which their colours cannot tell
+
+
+def settle_hairline(rgb: np.ndarray, labels: np.ndarray, face_height: float) -> np.ndarray:
+    """Copy of the labels with forehead and temples labelled hair, but plainly of the skin's colour, given back to
+    the face. The coarse part labels put the hairline too low, and the skin above it was toned like hair."""
+    from ..post.hidden import LIGHT_WEIGHT, to_lab
+
+    hair, face = labels == 1, labels == 3
+    core = ndimage.binary_erosion(hair, iterations=3)
+    if core.sum() < 100 or face.sum() < 100:
+        return labels
+    lab = to_lab(np.asarray(rgb, float) / 255) / [LIGHT_WEIGHT, 1, 1]
+    skin, dark = np.median(lab[face], 0), np.median(lab[core], 0)
+    if np.linalg.norm(skin - dark) < HAIRLINE_CONTRAST:
+        return labels
+    near = ndimage.distance_transform_edt(~face) < HAIRLINE_REACH * face_height
+    like = np.linalg.norm(lab - skin, axis=-1) < 0.5 * np.linalg.norm(lab - dark, axis=-1)
+    found = ndimage.binary_opening(hair & near & like, iterations=1)
+    pieces, _ = ndimage.label(found | face)
+    out = labels.copy()
+    out[found & np.isin(pieces, np.unique(pieces[face]))] = 3
+    return out

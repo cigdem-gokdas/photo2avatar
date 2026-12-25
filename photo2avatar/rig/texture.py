@@ -48,7 +48,7 @@ def statue_texture(statue: trimesh.Trimesh) -> np.ndarray:
     return np.asarray(img.convert("RGB"), np.float32) / 255
 
 
-def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol=(0.15, 0.4)) -> None:
+def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol=(0.05, 0.18)) -> None:
     """Repaint the statue's texture (in place) with `ref` where `weight` (both per vertex) is set and the colour
     there is not the reference's: `tol` is the difference, in natural log, where that starts and is full."""
     img = statue_texture(statue)

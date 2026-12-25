@@ -33,6 +33,38 @@ uv run photo2avatar view out/ayla      # photo | statue | talking avatar in the 
 Works on Linux and on Windows through WSL2. No GPU? [Colab](#no-big-gpu) or `--where hf`. In Claude Code:
 `/plugin marketplace add cigdem-gokdas/photo2avatar`, then `/plugin install photo2avatar@photo2avatar`.
 
+## Make your own avatar, step by step
+
+1. **Install** (once): see [Install](#install). `uv run photo2avatar doctor` must end with `0 problem(s)`; each line
+   that is not OK says how to fix it. The first build also downloads the model weights (a few GB).
+2. **Pick the photo**, a JPEG or PNG (export iPhone HEIC photos as JPEG). One person, sharp, facing the camera. Any background works: the person is cut out.
+   - Full body: head to toe in the frame, feet visible, arms a little away from the body, nothing in front of
+     you. Hold the phone upright at chest height and let the person fill most of the picture's height: the
+     face is only as detailed as its pixels (`prep` warns below 120 px).
+   - Bust: head and shoulders, the face at least 300 px wide.
+   - Even light. Hard sun or a strong lamp from one side stays in the texture.
+3. **Check the cut-out first** (about 20 seconds):
+   ```bash
+   uv run photo2avatar prep me.jpg          # -> out/me/prep/preview.jpg, and warnings about the photo
+   ```
+   Look at `preview.jpg`: the person must be whole, with no background left on. If not, take another photo; a
+   later step cannot repair it.
+4. **Build** (3 to 4 minutes on an 8 GB card):
+   ```bash
+   uv run photo2avatar build me.jpg         # -> out/me/avatar.glb, preview in out/me/avatar/views.png
+   ```
+   Close other programs that use the GPU or much memory; the build needs about 6 GB of RAM. If the shape
+   itself came out odd, try another one with `--seed 7`.
+5. **Look at it and let it talk:**
+   ```bash
+   uv run photo2avatar view out/me          # http://127.0.0.1:8765/ : type a sentence, try the motions
+   ```
+6. **Use it:** `out/me/avatar.glb` is one ordinary file for TalkingHead, three.js, Blender or a game engine.
+   After updating the code, `uv run python scripts/rebuild.py out/me` redoes texture and rig in about a
+   minute and keeps the shape.
+
+Your photo stays on your computer (unless you choose `--where hf`), and `out/` is not tracked by git.
+
 ## Backends and licenses
 
 photo2avatar itself is MIT. Model weights are **downloaded on first use, not shipped here**, and keep their own
@@ -180,8 +212,9 @@ same for every `head.poseTemplates[*].props["Hips.position"]` before `showAvatar
 `head.poseBase` and `head.poseTarget` with `head.poseFactory(head.poseCurrentTemplate)` (TalkingHead builds
 them in its constructor, from the unscaled templates).
 
-Weak spots: where a hand or arm touched the clothes in the photo the texture can keep faint marks, and skirts
-and long loose hair move with the legs and the head rather than on their own.
+Weak spots: where a hand or arm touched the clothes in the photo the texture can keep faint marks, prints and
+logos are not continued on the back (stripes are), boots become low shoes, and skirts and long loose hair move
+with the legs and the head rather than on their own.
 
 ## Viewer
 

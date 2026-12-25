@@ -374,8 +374,8 @@ itself and the skin below it count, so sideburns stay.
   gave ragged shirt hems and blue stripes along bare arms. The photo is now read row by row just inside the
   outline of each limb, which gives the materials and the heights where they change (`post/hidden.py`). A
   hidden point takes its row's material, and borders settle in the nearest crease of the surface, usually the
-  real hem. Hidden hair keeps the photo's hue and gets faint strands. A pattern such as stripes becomes one
-  plain colour at the back.
+  real hem. Hidden hair keeps the photo's hue and gets faint strands. A print becomes one plain colour at
+  the back; stripes go round (below).
 - **The "wings" beside the collar were the template's own shoulder tops**, hidden under the statue at rest and
   out in the open when the shoulders moved. Below the neck joint only the neck is kept (`neck_column`).
 - **Speckles on hems and skirts were UV overlaps**: Smart UV Project had laid up to 4 % of the texels under two
@@ -387,3 +387,40 @@ itself and the skin below it count, so sideburns stay.
   are made; wide trouser legs get a tilted hem that clears the shoe.
 - Clothes and hair are matt: rim light laid a white sheen over them. The strip of statue skin round the face
   keeps the face's gloss, or it shows as a jagged line across the forehead.
+
+## Two photos with real backgrounds, and what they broke
+
+The examples stand in front of plain walls under even light. Two new test photos (synthetic people again, but
+lit by and placed in photographed scenes: a street with shrubs and a bollard touching one arm, a room with a
+window on one side) were cut out cleanly and looked like their photos from the front, but had flaws the examples
+never showed:
+
+- **Light from one side made one shirt into two materials**, and the shaded half ended up as skin: a bare back.
+  Two outlines at the same height with the same tint and different brightness are one garment now, and cloth
+  never falls back to skin.
+- **A band of skin across the back** where a bare arm still touched the shirt in the photo's rows. Such rows go
+  to the arm and the torso separately (`split_arms`).
+- **The hairline label sat too low**, so the top of the forehead was toned like hair and looked grey. Pixels
+  labelled hair but plainly skin-coloured go back to the face (`settle_hairline`). Dark hair in the strip round
+  the face is matt again; the skin's gloss had greyed it too.
+- **Long hair**: its rim, outside the label, was read as a dark garment; its lower end on the back took the
+  shirt's colour.
+- **Boots** are higher and wider than the template shoe and stood out around it. They are drawn in to the
+  outline of the leg above.
+
+## Stripes, skirts, cuffs
+
+- **Stripes go all the way round.** `find_stripes` looks for a window whose brightness repeats along x and hardly
+  changes along y, and keeps one repeat. Each limb gets a whole number of repeats round its own axis, shifted to
+  meet the front. Only stripes: a logo says nothing about the back.
+- **A skirt follows both legs.** Bone heat gave each half to one thigh, so it tore when the legs crossed. Its
+  weights now pass smoothly from thigh to thigh, the lining moves with the cloth, and the legs inside end just
+  above the hem (`soften_skirt`).
+- **Hands on a hip**: forearm, hand and the body behind them are read apart, so cuffs and skirt keep their own
+  colours. The hole a hand leaves is closed by a patch with no place in the texture; vertex colours now match
+  every corner of it to its surroundings.
+- **Skin**: the colour gain is for pale skin. Tanned legs got it as well and turned orange.
+- **A line in front of the ear**: skin hidden beside the ear is repainted where it differs from the face, but the
+  threshold left the half-way tones between hair and skin, which drew a contour. The threshold is lower and the
+  paint reaches two points into the skin next door. Small patches of hair that moved and shone with the face
+  are found by position, since a texture seam doubles its points.

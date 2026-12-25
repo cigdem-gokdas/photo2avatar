@@ -286,3 +286,58 @@ def test_spot_on_the_outline_is_mended_and_a_band_stays():
     assert np.allclose(out[213, 45], rgba[213, 45])
     rgba[210:217, 30:70, :3] = [0.8, 0.8, 0.85]
     assert np.allclose(mend_outline(rgba, parts, solid)[213, 50], rgba[213, 50])
+
+
+def test_one_sided_light_does_not_turn_a_sleeve_into_skin():
+    """Dark hair, a shirt whose right side lies in shade, bare arms: a window lights the person from the left."""
+    from photo2avatar.post.hidden import read_materials
+
+    rgba = np.zeros((400, 160, 4), np.float32)
+    rgba[20:380, 40:120, 3] = 1
+    rgba[20:80, 40:120, :3] = [0.6, 0.42, 0.33]                                # head and neck
+    rgba[80:240, 40:120, :3] = [0.23, 0.33, 0.5]                               # the shirt ...
+    rgba[80:240, 80:120, :3] = np.array([0.23, 0.33, 0.5]) * 0.7               # ... and its shaded side
+    rgba[240:380, 40:120, :3] = [0.22, 0.27, 0.31]
+    parts = np.where(rgba[..., 3] > 0, 4, 0).astype(np.uint8)
+    parts[20:80, 40:120] = 2
+    m = read_materials(rgba, parts, rgba[..., 3] > 0.5)
+    left, right = (m.votes(np.array([[x, 160.0]])).argmax() for x in (42.0, 118.0))
+    assert left == right and not m.skin[left]
+
+
+def test_arms_touching_the_shirt_leave_no_band_of_skin_on_the_back():
+    from photo2avatar.post.hidden import read_materials
+
+    rgba = np.zeros((400, 200, 4), np.float32)
+    skin, shirt = [0.7, 0.5, 0.42], [0.2, 0.35, 0.6]
+    rgba[20:380, 60:140] = [*shirt, 1]
+    rgba[60:260, 40:60] = rgba[60:260, 140:160] = [*skin, 1]                   # arms ...
+    rgba[60:100, 40:60, :3] = rgba[60:100, 140:160, :3] = shirt                # ... with sleeves ...
+    rgba[140:260, 60:66] = rgba[148:260, 134:140] = 0                          # ... that come free lower down
+    parts = np.where(rgba[..., 3] > 0, 4, 0).astype(np.uint8)
+    parts[100:260, 40:60] = parts[100:260, 140:160] = 2
+    m = read_materials(rgba, parts, rgba[..., 3] > 0.5)
+    assert not m.skin[m.votes(np.array([[100.0, 125.0]])).argmax()]
+    assert m.skin[m.votes(np.array([[45.0, 125.0]])).argmax()] and m.skin[m.votes(np.array([[155.0, 125.0]])).argmax()]
+
+
+def test_hair_past_its_label_is_no_garment():
+    from photo2avatar.post.hidden import read_materials
+
+    rgba, parts = photo_of_two_garments()
+    rgba[20:80, 30:70, :3] = [0.2, 0.14, 0.12]
+    parts[20:80, 32:68] = 1
+    m = read_materials(rgba, parts, rgba[..., 3] > 0.5)
+    assert len(m.colour) == 2
+
+
+def test_a_skirt_in_a_stripes_colour_stays_a_skirt():
+    from photo2avatar.post.hidden import find_stripes, one_garment, read_materials
+
+    rgba, parts, _ = person_with_arms_down()
+    rgba[300:340, 90:110, :3] = rgba[300:340, 190:210, :3] = [0.35, 0.42, 0.33]
+    solid = rgba[..., 3] > 0.5
+    m = read_materials(rgba, parts, solid)
+    one_garment(m, find_stripes(rgba, parts, m))
+    votes = m.votes(np.array([[150.0, 150.0], [150.0, 480.0]])).argmax(1)
+    assert votes[0] != votes[1]

@@ -296,6 +296,7 @@ def soften_skirt(shell, rig):
 
 
 TORN = 2.5          # edge stretch from the photo pose to the A-pose that marks a torn contact
+RIM_ROUNDS = 12     # smoothing of the rim a tear leaves
 TORN_FACES = 12     # fewer stretched faces than this are a wrinkle, not a web: a patch would show more
 
 
@@ -677,7 +678,9 @@ def foot_planes(rig, P, opening, shoes):
         back, front = np.percentile(s[ring], [2, 98])
         bone, toe = rig.data.bones[side + "Foot"].head_local, rig.data.bones[side + "ToeBase"].tail_local
         length = float(np.hypot(toe[0] - bone[0], toe[1] - bone[1]))
-        if (front - back) * length < WIDE_LEG:
+        higher = (r < FOOT_REACH) & (P[:, 2] > rim + 0.11) & (P[:, 2] < rim + 0.14)
+        deep = [front - back] + ([float(np.ptp(np.percentile(s[higher], [2, 98])))] if higher.sum() >= 10 else [])
+        if min(deep) * length < WIDE_LEG:                    # wide only lower down is the shaft of a boot
             continue
         ss, sr = _along_foot(rig, side, shoes)
         under = (sr < FOOT_REACH) & (np.abs(ss * length - front * length) < HEM_BAND)     # below the front hem
@@ -685,6 +688,26 @@ def foot_planes(rig, P, opening, shoes):
             slope = float(((shoes[under, 2] + HEM_CLEAR - low) / (ss[under] - back)).max())
             slope = float(np.clip(slope, 0.0, 0.6 * length))
             out[side] = (low - slope * back, slope)
+    return out
+
+
+def tuck_instep(rig, side, P, rim):
+    """P with the statue's foot drawn in to the outline of the leg above it: a boot is higher and wider there than
+    the template shoe, and its top stayed standing in front of, beside and behind the shoe."""
+    s, r = _along_foot(rig, side, P)
+    ring = (r < FOOT_REACH) & (P[:, 2] > rim + 0.11) & (P[:, 2] < rim + 0.14)
+    if ring.sum() < 10:
+        return P
+    a = np.array(rig.data.bones[side + "Foot"].head_local)[:2]
+    ab = np.array(rig.data.bones[side + "ToeBase"].tail_local)[:2] - a
+    length = float(np.linalg.norm(ab))
+    u = ab / length
+    along, side_ = (P[:, :2] - a) @ u, (P[:, :2] - a) @ np.array([-u[1], u[0]])
+    f = 0.95 * sstep(rim + 0.115, rim + 0.075, P[:, 2]) * (r < 1.6 * FOOT_REACH)
+    out = P.copy()
+    for x, d in ((along, u), (side_, np.array([-u[1], u[0]]))):
+        lo, hi = np.percentile(x[ring], [2, 98])
+        out[:, :2] += ((np.clip(x, lo - 0.004, hi + 0.004) - x) * f)[:, None] * d
     return out
 
 
@@ -699,6 +722,10 @@ def cut_feet(shell, rig, opening, shoes):
 
     P = np.array([v.co[:] for v in bm.verts])
     planes = foot_planes(rig, P, opening, np.array([v.co[:] for v in shoes.data.vertices]))
+    for side, rim in opening.items():
+        if planes[side][1] == 0:                             # not a trouser leg over the shoe
+            for v, q in zip(bm.verts, tuck_instep(rig, side, P, rim), strict=True):
+                v.co = q
     for side, (z0, slope) in planes.items():
         a = np.array(rig.data.bones[side + "Foot"].head_local)
         ab = np.array(rig.data.bones[side + "ToeBase"].tail_local)[:2] - a[:2]
@@ -779,6 +806,13 @@ def cut_torn(o, before):
     bmesh.ops.delete(bm, geom=list(faces), context="FACES")
     loose = [v for v in bm.verts if not v.link_faces]
     bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    # the rim is as ragged as the tear was: even it out, or a spike of it sticks out of the patch
+    edge = {v: [e.other_vert(v) for e in v.link_edges if e.is_boundary] for v in rim if v.is_valid}
+    edge = {v: q for v, q in edge.items() if len(q) == 2}
+    for _ in range(RIM_ROUNDS):
+        moved = {v: 0.5 * v.co + 0.25 * (q[0].co + q[1].co) for v, q in edge.items()}
+        for v, at in moved.items():
+            v.co = at
     fill_holes(bm, rim, texture_of(o))
     bm.to_mesh(o.data)
     bm.free()
@@ -996,6 +1030,9 @@ FOLLOW_M = (0.008, 0.03)     # statue skin this near the template head moves wit
 BLEND_NORMAL_M = (0.002, 0.012)   # ... and shades like it
 
 
+HAIR_HOLE = 150       # points: a smaller patch of "skin" cut off from the face by hair is hair
+
+
 def follow_face(shell, body, hair_npy):
     """Statue skin next to the template face (jaw, throat, temples) takes the face's shape keys, fading out
     with distance: without them the chin opened over a rim of still skin, a dark crack under the mouth in
@@ -1059,6 +1096,34 @@ def follow_face(shell, body, hair_npy):
     moved = np.zeros(n, bool)
     for ds in deltas.values():
         moved |= np.abs(ds).max(1) > 5e-5
+    # a pale sheen in the photo leaves holes in the hair's label: a patch of "skin" there moved with the
+    # face and shone like it. Points at a texture seam are doubled, so patches are found by position.
+    if hair.any() and moved.any():
+        _, at = np.unique(co.round(5), axis=0, return_inverse=True)
+        at = at.ravel()
+        soft = np.zeros(at.max() + 1, bool)
+        soft[at[moved]] = True
+        E = at[np.array([e.vertices for e in sm.edges])]
+        E = E[soft[E].all(1)]
+        patch = np.arange(len(soft))
+        while True:
+            low = patch.copy()
+            np.minimum.at(low, E[:, 0], patch[E[:, 1]])
+            np.minimum.at(low, E[:, 1], patch[E[:, 0]])
+            low = low[low]
+            if (low == patch).all():
+                break
+            patch = low
+        size = np.bincount(patch[soft], minlength=len(soft))
+        bones = bpy.data.objects["Armature"].data.bones
+        brow = max(bones[k].head_local.z for k in ("LeftEye", "RightEye"))
+        for k in np.unique(patch[soft]):
+            here = soft[at] & (patch[at] == k)
+            if size[k] < HAIR_HOLE and co[here, 2].mean() > brow:       # nothing up there follows the mouth
+                print("PATCH", int(size[k]), "points of hair kept still")
+                moved[here] = False
+                for ds in deltas.values():
+                    ds[here] = 0.0
     sm.polygons.foreach_set("use_smooth", [True] * len(sm.polygons))
     if not moved.any():
         sm.normals_split_custom_set_from_vertices(nn.tolist())
@@ -1068,10 +1133,16 @@ def follow_face(shell, body, hair_npy):
     skin.data = sm.copy()
     skin.name = skin.data.name = "outfit_face"
     bpy.context.scene.collection.objects.link(skin)
-    # as glossy as the template face it touches: matt, it showed as a jagged line across the forehead
-    for i, m in enumerate(skin.data.materials):
-        skin.data.materials[i] = m = m.copy()
+    # its skin as glossy as the template face it touches: matt, it showed as a jagged line across the forehead.
+    # Its hair stays matt: with the skin's gloss dark hair turned grey along the hairline
+    count = len(skin.data.materials)
+    for i in range(count):
+        m = skin.data.materials[i].copy()
         gloss(m.node_tree.nodes["Principled BSDF"], *SKIN_GLOSS)
+        skin.data.materials.append(m)
+    for q in skin.data.polygons:
+        if not hair[list(q.vertices)].all():
+            q.material_index += count
     fv = [list(q.vertices) for q in sm.polygons]
     part = np.array([moved[q].any() for q in fv])
     import bmesh

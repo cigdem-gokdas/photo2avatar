@@ -16,11 +16,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
 from . import geometry
 from .face import FACE_OVAL, PARTS, detect_face, detect_face_zoomed, part_labels
-from .mask import isolate_person, relabel_hair
+from .mask import isolate_person, relabel_hair, settle_hairline
 from .matting import matte
 
 OUT_SIZE = 1024
@@ -49,7 +49,11 @@ class PrepResult:
 
 
 def load_image(path: str | Path, max_side: int = MAX_INPUT_SIDE) -> Image.Image:
-    img = ImageOps.exif_transpose(Image.open(path))
+    try:
+        img = ImageOps.exif_transpose(Image.open(path))
+    except UnidentifiedImageError as e:
+        raise PrepError(f"{Path(path).name} is not an image this program can read. Save it as JPEG or PNG first "
+                        "(iPhone photos are often HEIC).") from e
     if img.mode in ("I;16", "I;16B", "I;16L", "I"):   # 16/32-bit greyscale: convert("RGB") would clip to white
         a = np.asarray(img, np.float64)
         img = Image.fromarray((a * (255.0 / max(a.max(), 1.0))).round().astype(np.uint8), "L")
@@ -119,11 +123,13 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     person.putalpha(a8)
     person.save(out / "person.png")
     lab = _warp(Image.fromarray(labels), M, out_size, Image.NEAREST)
-    lab = Image.fromarray(np.where(np.asarray(a8) > 0, np.asarray(lab), 0).astype(np.uint8), "L")
-    lab.save(out / "parts.png")
-
     # framing: a bust is ~3 face heights tall, a standing person ~7.5
     face_h = float(np.ptp(face.landmarks[FACE_OVAL, 1]))
+    lab = np.where(np.asarray(a8) > 0, np.asarray(lab), 0).astype(np.uint8)
+    lab = settle_hairline(np.asarray(rgb), lab, face_h * math.sqrt(abs(np.linalg.det(M[:2, :2]))))
+    lab = Image.fromarray(lab, "L")
+    lab.save(out / "parts.png")
+
     framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
 
     source = load_image(image, max_side=SOURCE_SIDE) if max(img.size) >= MAX_INPUT_SIDE else img
