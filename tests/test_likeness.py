@@ -86,6 +86,16 @@ def person(gap):
     return trimesh.boolean.union(parts, engine="manifold").subdivide_to_size(0.02), J
 
 
+def loops(cut):
+    """Number of separate outlines in (n, 2, 3) line pieces."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    _, at = np.unique(cut.reshape(-1, 3).round(7), axis=0, return_inverse=True)
+    e = at.reshape(-1, 2)
+    return connected_components(coo_matrix((np.ones(len(e)), e.T), shape=(at.max() + 1,) * 2), directed=False)[0]
+
+
 def test_split_leaves_free_arms_alone():
     mesh, J = person(0.06)
     out = split_limbs(mesh, J)
@@ -97,8 +107,8 @@ def test_split_cuts_a_touching_arm_free():
     out = split_limbs(mesh, J)
     assert set(out.arms) == {"left", "right"} and not out.warnings
     assert out.mesh.is_watertight and out.mesh.body_count == 1
-    level = out.mesh.section([0, 1, 0], [0, 0.9, 0])
-    assert len(level.discrete) == 3                                      # trunk and two arms, each closed
+    cut = trimesh.intersections.mesh_plane(out.mesh, [0, 1, 0], [0, 0.9, 0])
+    assert loops(cut) == 3                                      # trunk and two arms, each closed
 
 
 def test_under_skirt_top_spares_the_hands():
