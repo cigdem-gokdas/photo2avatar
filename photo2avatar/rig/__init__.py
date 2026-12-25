@@ -1,7 +1,8 @@
 """Face rig and skeleton: the textured statue becomes a talking avatar.
 
 The face, eyes, mouth and skeleton come from a template (an MPFB human, CC0, with our own skeleton) fitted to the
-statue; hair and clothes are the statue's own surface, skinned to the head, neck and upper spine.
+statue; clothes are the statue's own surface, hair is locks laid over the statue's (hair.py), both skinned to
+the skeleton.
 
     avatar/avatar.glb   Mixamo bone names, 52 ARKit + 15 Oculus viseme morphs, LeftEye/RightEye bones
     avatar/rig.json     fit quality, chosen eye texture, timings
@@ -26,6 +27,7 @@ from .jaw import END, chin_front, clean_neck, hidden_skin, settle, spare, to_end
 from .shoes import SHOE_ASSET, build_shoes, shoe_colour
 from .template import Template, ensure_template
 from .texture import (
+    even_tone,
     eye_texture_iris,
     head_texture,
     iris_rgb,
@@ -38,9 +40,11 @@ from .texture import (
 COVER_M = 0.015          # statue surface this close to the template face is replaced by it
 EYE_COVER_M = 0.006      # ... and this close to an eyeball
 HAIR_LABEL = 1           # prep's part labels
+SKIN_GRAIN = 0.08            # natural log: pores and fine lines, no mole twice
 BODY_SKIN, FACE_LABEL = 2, 3
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
+TUCK_FADE, TUCK_UNDER = 0.02, 0.001        # m over which the statue's cut skin is laid under the head, and how deep
 SKIN_LAY_M = 0.02         # ... and beside it bare skin is laid onto the template over this distance
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
 NECK_R = 0.062           # m from the neck's axis: template below the neck joint further out is shoulder
@@ -82,6 +86,105 @@ def photo_hair(prep_dir: Path, post: dict, statue: trimesh.Trimesh):
         return out
 
     return hair_at
+
+
+def photo_beard(prep_dir: Path) -> np.ndarray | None:
+    """The beard's pixels in the prepared photo, None without a beard or without part labels."""
+    from PIL import Image
+
+    from ..post.beard import beard_mask
+
+    if not (prep_dir / "parts.png").exists():
+        return None
+    rgba = np.asarray(Image.open(prep_dir / "person.png").convert("RGBA"), np.float32) / 255
+    marks = np.array(json.loads((prep_dir / "face.json").read_text())["landmarks"], float)
+    return beard_mask(rgba, np.asarray(Image.open(prep_dir / "parts.png")), marks)
+
+
+def slim_sides(statue: trimesh.Trimesh, weight: np.ndarray, f: Fit, prep_dir: Path, post: dict) -> np.ndarray:
+    """outline.pull_in for this photo: the statue's hidden skin (weight, per vertex) and the face it shows."""
+    from PIL import Image
+
+    from ..post.align import Projection
+    from .outline import pull_in
+
+    pr = post["projection"]
+    face = json.loads((prep_dir / "face.json").read_text())
+    proj = Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0))
+    V, parts = np.asarray(statue.vertices), np.asarray(Image.open(prep_dir / "parts.png"))
+    uv = np.round(proj.px(V)).astype(int)
+    shows = parts[uv[:, 1].clip(0, parts.shape[0] - 1), uv[:, 0].clip(0, parts.shape[1] - 1)] == FACE_LABEL
+    skin = even(V, np.maximum(weight, shows))
+    return pull_in(V, skin, proj.unproject(np.array(face["landmarks"], float)[:, :2]), f.landmarks,
+                   face.get("yaw_deg", 0.0))
+
+
+def tuck(shell: trimesh.Trimesh, drop: np.ndarray, share: np.ndarray, head: trimesh.Trimesh) -> np.ndarray:
+    """The shell's vertices with the skin at the edge of the faces `drop` laid just under the head: the cut runs from
+    triangle to triangle, and where it stood off the head one saw its teeth."""
+    V, F = np.array(shell.vertices, float), np.asarray(shell.faces)
+    gone, stay = np.zeros(len(V), bool), np.zeros(len(V), bool)
+    gone[F[drop]] = stay[F[~drop]] = True
+    inv = np.unique(np.round(V, 6), axis=0, return_inverse=True)[1].ravel()       # islands of the texture share places
+    n = inv.max() + 1
+    edge = ((np.bincount(inv, gone, n) > 0) & (np.bincount(inv, stay, n) > 0))[inv] & (share < 0.5)
+    if not edge.any():
+        return V
+    far = cKDTree(V[edge]).query(V, distance_upper_bound=TUCK_FADE)[0]
+    i = np.nonzero(np.isfinite(far) & (share < 0.5))[0]
+    c, off, tri = trimesh.proximity.closest_point(head, V[i])
+    w = (1 - sstep(0.2 * TUCK_FADE, TUCK_FADE, far[i])) * (off < TUCK_FADE)
+    V[i] += w[:, None] * (c - TUCK_UNDER * head.face_normals[tri] - V[i])
+    return V
+
+
+def bare_ears(shell: trimesh.Trimesh, share: np.ndarray, L: np.ndarray) -> np.ndarray:
+    """The share of hair without locks on an ear that shows: where most of the ear is skin, all of it is."""
+    V, F = np.asarray(shell.vertices), np.asarray(shell.faces)
+    share, middle = np.array(share, float), L[[EAR_L, EAR_R], 0].mean()
+    for ear in L[[EAR_L, EAR_R]]:
+        out = (V[:, 0] - middle) / (ear[0] - middle)
+        near = (out > 0.95) & (np.abs(V[:, 1] - ear[1]) < 0.035) & (np.abs(V[:, 2] - ear[2] + 0.015) < 0.025)
+        whole = near | ((out > 1.1) & (np.abs(V[:, 1] - ear[1]) < 0.045) & (np.abs(V[:, 2] - ear[2] + 0.025) < 0.035))
+        f = near[F].all(1)
+        if f.any() and np.average(share[F[f]].mean(1), weights=shell.area_faces[f]) < 0.5:
+            share[whole] = 0.0
+    return share
+
+
+def own_hair(shell, share, head, X, T, tpl, reg, L, beard):
+    """rig/hair.py: locks for the statue's hair, and all skin on the head below them. beard: (n,) 0-1 on the
+    head, left as it is. Also returns the new hair's points, or None when there is too little hair for this."""
+    from .hair import bare_head, dress
+
+    chin = L[CHIN, 1]
+    use = reg["keep"]
+    P = X[use & (X[:, 1] > chin - 0.02)]
+    mid = np.asarray(shell.triangles_center)
+    # the statue's skin round the head goes; its neck stays, which may be wider than the template's
+    ears = np.nanmean(L[[EAR_L, EAR_R]], 0)
+    half = max(abs(L[EAR_L, 0] - L[EAR_R, 0]) / 2, 1e-3)
+    aside = sstep(0.8, 0.95, np.abs(mid[:, 0] - ears[0]) / half)          # the ears themselves go whole
+    back = sstep(0.0, 0.02, ears[2] - mid[:, 2]) * (1 - aside)
+    from_ = chin + back * (ears[1] - 0.01 - chin)              # from the jaw's edge; behind it, from the ears' height
+    drop = cKDTree(P).query(mid)[0] < 0.03 * ((mid[:, 1] - from_) / 0.03).clip(0, 1)
+    share = bare_ears(shell, share, L)
+    before = np.array(shell.vertices)
+    shell.vertices = tuck(shell, drop, share, trimesh.Trimesh(X, T[use[T].all(1)], process=False))
+    from ..post.texture import bilinear
+
+    front = reg["inside"] & (reg["oval_d"] > 0.012)
+    at = tpl.head_uv.reshape(-1, 2)[front[T].ravel()] * len(head)
+    skin = np.median(bilinear(head, np.c_[at[:, 0], len(head) - at[:, 1]]), 0)
+    made = dress(shell, share, L, drop, skin, P)
+    if made is None:
+        shell.vertices = before
+        return shell, head, None
+    shell, volume = made
+    sure = front | (reg["under"] & (np.abs(X[:, 0] - L[CHIN, 0]) < 0.03)) | (beard > 0.1)
+    head = bare_head(head, X, T, tpl.head_uv, use, sure | reg["eyes"] | reg["mouth"], volume,
+                     L[10, 1] + 0.01, ears[2] - 0.03)
+    return shell, head, volume.metadata["hair"]
 
 
 def shell_faces(statue: trimesh.Trimesh, f: Fit, tpl: Template, reg: dict,
@@ -382,7 +485,8 @@ def even(V: np.ndarray, w: np.ndarray, reach: float = 0.007) -> np.ndarray:
     return out
 
 
-def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: dict, lm: np.ndarray, hair_at):
+def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: dict, lm: np.ndarray, hair_at,
+              beard: np.ndarray | None = None):
     """Take hair colour off hidden skin: (weight, reference colour) per statue vertex, or None.
 
     What the photo does not show was coloured from the nearest part it does show, which beside long hair or
@@ -460,6 +564,13 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     far, j = cKDTree(V[good]).query(V, k=min(200, int(good.sum())))
     near = 1 / (far + 0.004) ** 2
     tone = np.einsum("ij,ijk->ik", near, col[good][j]) / near.sum(1, keepdims=True)
+    if beard is not None and (there := seen & (label(V, beard.astype(np.uint8)) > 0)).sum() > 30:
+        from ..post.beard import grown
+
+        k, c = grown(V, there, col, V)                          # the beard's own colour runs on round the jaw
+        tone = tone * (1 - k[:, None]) + c * k[:, None]
+        # painted with its bristles already: evened out they were gone
+        w[(k > 0.5) & (np.abs(np.log((col + 0.02) / (c + 0.02))).max(1) < 0.6)] = 0
     _, at = np.unique(V.round(6), axis=0, return_inverse=True)
     at = at.ravel()
     e = at[statue.edges_unique]
@@ -500,9 +611,11 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     f.verts["body"] = settle(f.verts["body"], tpl.data["body/tris"], jaw, reg, statue, hair_at)
     reg["jaw"] = jaw & (to_end(f.verts["body"], tpl.data["body/tris"], reg["keep"], jaw) > END)
     reg["under"] = jaw
-    skin = bare_skin(statue, f, tpl, reg, prep_dir, post, lm, hair_at)
+    beard = photo_beard(prep_dir)
+    skin = bare_skin(statue, f, tpl, reg, prep_dir, post, lm, hair_at, beard)
     if skin is not None:
         paint_skin(statue, *skin)
+        statue.vertices = slim_sides(statue, skin[0], f, prep_dir, post)
 
     # full-body photos: limbs on the photo's joints (assemble.py turns them to the A-pose)
     face = json.loads((prep_dir / "face.json").read_text())
@@ -534,7 +647,13 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     if skin is not None:                              # on the neck the template already lies on the statue
         kept = np.nonzero(reg["keep"])[0]
         bare = (skin[0] > 0.5) & ~hair & ~reg["under"][kept[cKDTree(f.verts["body"][kept]).query(statue.vertices)[1]]]
-    shell = dive_shell(statue, keep_faces, body, bare).submesh([np.where(keep_faces)[0]], append=True)
+    dived = dive_shell(statue, keep_faces, body, bare)
+    shell = dived.submesh([np.where(keep_faces)[0]], append=True)
+    share_at = statue_dir / "work" / "hair_share.npy"
+    share = None
+    if share_at.exists() and not face.get("hat"):
+        share = np.load(share_at)
+        share = share[cKDTree(dived.vertices).query(shell.vertices)[1]] if len(share) == len(dived.vertices) else None
 
     # stand on the skeleton's feet: viewers frame a person of real height
     lift = np.zeros(3) if full or keep else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
@@ -542,7 +661,6 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         f.verts[role] = f.verts[role] + lift
     f.bone_head, f.bone_tail, f.landmarks = f.bone_head + lift, f.bone_tail + lift, f.landmarks + lift
     shell.apply_translation(lift)
-    shell.export(work / "shell.glb")
     np.save(work / "hair.npy", (np.asarray(statue.vertices)[hair] + lift).astype(np.float32))
 
     X, T = f.verts["body"], tpl.data["body/tris"]
@@ -551,7 +669,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     from PIL import Image
 
     from ..post.align import FaceWarp, Projection
-    from ..post.texture import PhotoSource, face_rim
+    from ..post.texture import PhotoSource, bilinear, face_rim
 
     rgba = np.asarray(Image.open(prep_dir / "person.png").convert("RGBA"), np.float32) / 255
     pr = post["projection"]
@@ -561,12 +679,32 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     bad = ~np.isfinite(lm).all(1)
     geo_px[bad] = photo_px[bad]
     photo_map = FaceWarp(proj.after(1.0, lift), geo_px, photo_px)
+    from ..post.beard import cheek_mask, pores
+
+    parts = np.asarray(Image.open(prep_dir / "parts.png"))
+    cheeks = cheek_mask(parts, np.array(face["landmarks"], float))
     head = head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=f.lid,
                           eye_ring=reg["eye_ring"] & (f.lid < 0.05),
                           side=tpl.data["body/verts"][:, 0].astype(float), size=tex,
                           photo=PhotoSource.load(prep_dir), photo_map=photo_map,
-                          alpha=rgba[..., 3] * face_rim(np.asarray(Image.open(prep_dir / "parts.png"))))
-    head = clean_neck(head, T, tpl.head_uv, X, reg["under"] | hidden_skin(tpl, reg), chin_front(tpl, reg))
+                          alpha=rgba[..., 3] * face_rim(parts),
+                          grain=lambda P: pores(rgba, cheeks, P, pr["s"], SKIN_GRAIN))
+    if beard is None:                        # it would shave it off
+        head = clean_neck(head, T, tpl.head_uv, X, reg["under"] | hidden_skin(tpl, reg), chin_front(tpl, reg))
+    hold = np.zeros(len(X))
+    if beard is not None:
+        from scipy.ndimage import gaussian_filter
+
+        near = gaussian_filter(beard.astype(np.float32), 0.004 * pr["s"])[..., None]
+        hold = np.clip(2 * bilinear(near, photo_map.px(X))[:, 0], 0, 1)
+    head = even_tone(head, X, T, tpl.head_uv, reg["keep"], hold, shell)
+    if full:                                  # bone heat fails on hundreds of locks: weights come from this one
+        shell.export(work / "whole.glb")
+    if share is not None:
+        shell, head, locks = own_hair(shell, share, head, X, T, tpl, reg, f.landmarks, hold)
+        if locks is not None:                 # or they would follow the mouth as skin does
+            np.save(work / "hair.npy", np.r_[np.load(work / "hair.npy"), locks.astype(np.float32)])
+    shell.export(work / "shell.glb")
     save_png(head, work / "head.png")
 
     eye_dir = tpl.mpfb_data / "eyes" / "materials"
@@ -618,12 +756,20 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     if shoe_rgb is not None and (asset / f"{SHOE_ASSET}.obj").exists():
         shoes = build_shoes(asset, tpl.data["body/verts"].astype(float), names,
                             tpl.data["bones/head"].astype(float), shoe_rgb, work)
+    from .glasses import build_glasses
+
+    pair = work / "glasses.npz"
+    flat = proj.after(1.0, lift)
+    worn = build_glasses(prep_dir, trimesh.Trimesh(X, T[reg["keep"][T].all(1)], process=False), f.landmarks,
+                         flat.unproject, pair)
     params = {
+        "glasses": str(pair) if worn else None,
         "full": full, "standing": keep, "apose": apose, "hands": hands, "shoes": shoes,
         "limbs": str(limbs_npz) if full and limbs_npz.exists() else None,
         "hair": str(work / "hair.npy"),
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
         "eye_texture": str(eye_path), "inner": toned, "shell": str(work / "shell.glb"),
+        "whole": str(work / "whole.glb"),
         "out": str(out / "avatar.glb"), "blend": str(work / "avatar.blend"),
         "weights": {"neck": f.bone_head[names.index("Neck")].tolist(),
                     "chin_y": float(f.landmarks[CHIN, 1]),

@@ -19,7 +19,18 @@ from PIL import Image
 
 from .. import blender
 from ..blender.limbs import Limbs
-from .align import HUMAN, PERSONAL, FaceWarp, fit_projection, landmarks_3d, match_outline, reshape_face
+from .align import (
+    HUMAN,
+    PERSONAL,
+    FaceWarp,
+    fit_projection,
+    inside_face,
+    landmarks_3d,
+    match_outline,
+    reshape_face,
+    unfold,
+)
+from .beard import beard_mask
 from .clean import clean
 from .light import face_gain, relit
 from .texture import make_texture, mask_hands, save_png
@@ -54,7 +65,8 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     c = clean(raw, lm_raw, cut_frac=0.0 if full else 0.015)
     proj = proj.after(c.k, c.t)
     warnings, limbs, crown = [], None, 0.0
-    (work / "limbs.npz").unlink(missing_ok=True)
+    for old in ("limbs.npz", "hair_share.npy"):          # of another photo in the same folder
+        (work / old).unlink(missing_ok=True)
     keep = full and pose == "keep"
     skirt, tubes = None, None
     if full and face_meta.get("pose"):       # arms on the body, crossed legs
@@ -107,10 +119,12 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         F = np.asarray(c.mesh.faces)
         own = prep / "head.npz"               # a head fitted to the photo, if there is one
         head = np.load(own)["landmarks"] if own.exists() else tpl.landmarks()
-        V = reshape_face(c.mesh.vertices, warp, landmarks_3d(c.mesh, geo.landmarks[:, :2], proj),
+        raw = landmarks_3d(c.mesh, geo.landmarks[:, :2], proj)
+        V = reshape_face(c.mesh.vertices, warp, raw,
                          np.array(face_meta["landmarks"], float), head, F, PERSONAL if own.exists() else HUMAN)
         V = match_outline(V, F, proj, rgba[..., 3] / np.iinfo(np.uint8).max, lm_px)
-        c.mesh = trimesh.Trimesh(V, F, process=False)
+        front = inside_face(proj.px(V), lm_px) & (V[:, 2] > np.nanmin(raw[:468, 2]) - 0.02)
+        c.mesh = trimesh.Trimesh(unfold(c.mesh.vertices, V, F, front), F, process=False)
         c.mesh, crown = round_crown(c.mesh, landmarks_3d(c.mesh, lm_px, proj), tpl)
         c.mesh.export(work / "clean.glb")
         photo_map, lm = proj, landmarks_3d(c.mesh, lm_px, proj)      # the statue's face is the photo's now
@@ -121,7 +135,8 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         ears = lm[[EAR_L, EAR_R]]
         back_of_head = (float(lm[MOUTH_TOP, 1]), float(ears[:, 2].min()), float(ears[:, 0].mean()),
                         float(abs(ears[0, 0] - ears[1, 0])) * 0.5 * HEAD_WIDTH)
-    c.mesh, strands = lay_strands(c.mesh, parts, proj)
+    # a hat's brim is thin too
+    c.mesh, strands = (c.mesh, 0) if face_meta.get("hat") else lay_strands(c.mesh, parts, proj)
     if strands:
         c.mesh.export(work / "clean.glb")
     blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
@@ -131,7 +146,9 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
                                  tex_rgba, photo_map, parts=parts, hair_above_y=brow_y,
                                  back_of_head=back_of_head, solid=rgba[..., 3] > 0.5,
                                  pose=face_meta.get("pose") if full else None, own_hands=keep,
-                                 limbs=tubes, skirt=skirt)
+                                 limbs=tubes, skirt=skirt, hat=bool(face_meta.get("hat")),
+                                 work_hair=work / "hair_share.npy",
+                                 beard=beard_mask(rgba, parts, np.array(face_meta["landmarks"], float)))
     save_png(albedo, out / "albedo.png")
     low.visual = trimesh.visual.TextureVisuals(
         uv=low.visual.uv,

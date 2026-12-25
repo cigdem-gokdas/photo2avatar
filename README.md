@@ -77,6 +77,7 @@ licenses. Check them before you use the output:
 | **TripoSG** (default) | shape | 8 GB | MIT | **photo2avatar's own (MIT)**: an independent implementation, see below |
 | Hunyuan3D-2.1 (`--where hf` only) | shape + PBR texture | 10 GB shape, 21 GB texture | Tencent Hunyuan Community: **not licensed in the EU, the UK or South Korea** | same, runs on the authors' Space |
 | TRELLIS (`--where hf` only) | shape + texture | 16 GB | MIT | MIT, runs on the community Space |
+| TRELLIS.2 (`--where hf --backend trellis2`) | shape + texture | 24 GB | MIT | untested: its Space asks for more GPU time than a free account has |
 
 Only the shape is taken from any backend: the texture always comes from your photo.
 
@@ -152,9 +153,10 @@ skeleton.
 1. **Fit**: MediaPipe finds the same 478 points on clay renders of the template and of the statue. A
    similarity transform, a smooth landmark warp and a membrane-regularised surface fit put the template's
    face on the statue's (within 0.6 mm for 95% of the face); eyelids and the mouth keep their own shape.
-2. **Hair and clothes** stay the statue's own surface. Where the template face takes over, the statue is
-   cut out and dives under the template's edge, so there is no visible seam line; the rest of the template
-   head sits just inside the hair.
+2. **Clothes** stay the statue's own surface. Where the template head takes over, the statue is cut out and
+   dives under the template's edge, so there is no visible seam line.
+   **Hair** takes its length, outline and colours from the statue, but is built anew as locks over a smooth volume
+   (`photo2avatar/rig/hair.py`), on a head that is skin all round. Under a hat the statue's own hair stays.
 3. **Texture**: the template's head gets its own UV layout (the face takes about half of it) and reads its
    colours off the statue; eyelids take the surrounding skin tone, the mouth inside is dark, the iris
    texture is the MPFB one closest to the photo's iris colour.
@@ -225,6 +227,9 @@ a hairband pressed flat is filled out to a skull that fits the face. Light from 
 half of the face would stay in shadow whichever way the avatar turns. Generated faces are also flat: most of the
 relief from the nose to the jaw follows a well-formed head, and the head is as wide as its silhouette in the photo.
 From one front view the profile is a likely one, not a measured one.
+
+Glasses are taken off the photo and built again as an object on the head. Behind dark lenses the eyes are a guess, so
+`build` warns and asks for a photo without them. Beards and hats keep their own colours.
 
 ## Viewer
 

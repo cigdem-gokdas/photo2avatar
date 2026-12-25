@@ -269,6 +269,67 @@ def reshape_face(V: np.ndarray, warp: FaceWarp, lm: np.ndarray, photo: np.ndarra
     return out
 
 
+FOLDED = 0.2                 # cosine between a triangle's normal before and after a move, below which it folded
+UNFOLD_R = (0.003, 0.004, 0.005, 0.006, 0.008)     # m over which a move is evened out, round by round
+
+
+def folded(before: np.ndarray, after: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Triangles that a move turned over, stood on edge or squeezed to nothing."""
+    def cross(V):
+        return np.cross(V[faces[:, 1]] - V[faces[:, 0]], V[faces[:, 2]] - V[faces[:, 0]])
+
+    a, b = cross(before), cross(after)
+    size = np.linalg.norm(a, axis=1)
+    turn = (a * b).sum(1) / (size * np.linalg.norm(b, axis=1) + 1e-18)
+    return (size > 1e-12) & ((turn < FOLDED) | (np.linalg.norm(b, axis=1) < 0.05 * size))
+
+
+def inside_face(uv: np.ndarray, photo: np.ndarray, share: float = 0.85) -> np.ndarray:
+    """Which pixel positions lie well inside the face's outline (the hull of the landmarks, drawn in to `share`)."""
+    px = photo[:468, :2]
+    mid = (px.min(0) + px.max(0)) / 2
+    return Delaunay(mid + share * (px - mid)).find_simplex(uv) >= 0
+
+
+UNFOLD_REACH = 0.08          # m from the front of the face: further off, locks lie over a shoulder and must not sink in
+
+
+def unfold(before: np.ndarray, after: np.ndarray, faces: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
+    """`after` with the move evened out where it folded the surface: beside the face, skin that follows the photo
+    lies a few millimetres under hair that does not, and the triangles between them crumpled at the temples. Points
+    are averaged by their distance in space: along the mesh, slivers turned over and made more folds than there were.
+    keep: vertices that stay where the move put them (the front of the face: its relief is the likeness); then only
+    folds within UNFOLD_REACH of them are evened out."""
+    from ..rig.fit import sstep
+
+    F = np.asarray(faces)
+    before, move = np.asarray(before, float), np.asarray(after, float) - before
+    free = np.ones(len(F), bool)
+    if keep is not None and keep.any():
+        near = cKDTree(before[keep] + move[keep]).query(before + move, distance_upper_bound=UNFOLD_REACH)[0]
+        free = ~keep[F].any(1) & np.isfinite(near)[F].any(1)
+    _, some = np.unique(np.floor(before / 0.002).astype(np.int64), axis=0, return_index=True)
+    tree = cKDTree(before[some])
+    least, best = np.inf, move
+    for r in (*UNFOLD_R, None):
+        bad = folded(before, before + move, F) & free
+        if bad.sum() < least:
+            least, best = bad.sum(), move.copy()
+        if r is None or not bad.any():
+            break
+        d = cKDTree(before[F[bad]].mean(1)).query(before, distance_upper_bound=3 * r)[0]
+        w = 1 - sstep(r, 3 * r, np.where(np.isfinite(d), d, 3 * r))
+        if keep is not None:
+            w[keep] = 0
+        on = np.nonzero(w > 0)[0]
+        d, j = tree.query(before[on], k=48, distance_upper_bound=2.5 * r)
+        g = np.where(np.isfinite(d), np.exp(-0.5 * (np.where(np.isfinite(d), d, 0) / r) ** 2), 0)
+        g[:, 0] += 1e-9
+        there = np.r_[move[some], np.zeros((1, 3))][j]
+        move[on] += w[on, None] * ((g[..., None] * there).sum(1) / g.sum(1)[:, None] - move[on])
+    return before + best
+
+
 OUTLINE_MOVE = 0.03          # m the head's outline moves in or out at most
 
 

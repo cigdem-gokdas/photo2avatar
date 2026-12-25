@@ -87,6 +87,20 @@ def hat(labels: np.ndarray, face_box) -> np.ndarray:
     return out
 
 
+def hat_as_hair(labels: np.ndarray, person: np.ndarray, face_box) -> tuple[np.ndarray, bool]:
+    """Labels with a hat called hair, and whether there is one: to the later steps it is what covers the head, seen or
+    not. As an accessory it ended at the photo's edge of view, and a red cap was skin-coloured behind."""
+    x0, y0, x1, y1 = (int(round(v)) for v in face_box)
+    box = hat(labels, (x0, y0, x1, y1))
+    if not box.any():
+        return labels, False
+    lab, _ = ndimage.label(labels == ACCESSORIES)
+    crown = lab[max(int(y0 - 0.5 * (y1 - y0)), 0):max(int(y0 + 0.15 * (y1 - y0)), 1), max(x0, 0):max(x1, 1)]
+    on = lab == np.bincount(crown[crown > 0]).argmax()
+    on |= box & person & (labels == 0)                                   # the brim's shaded underside
+    return np.where(on, HAIR, labels).astype(labels.dtype), True
+
+
 def isolate_person(alpha: np.ndarray, labels: np.ndarray, face_box, margin_px: float) -> MaskResult:
     """alpha: matte; labels: person parts (0 = background); face_box: (x0, y0, x1, y1) of the chosen face.
 

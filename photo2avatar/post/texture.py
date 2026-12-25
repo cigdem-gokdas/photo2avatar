@@ -19,6 +19,7 @@ from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 from . import hidden
+from .beard import bristles, grown
 from .cloth import Cloth
 from .wisps import hanging
 
@@ -379,10 +380,29 @@ def misread(own: np.ndarray, along: np.ndarray, uv: np.ndarray, mine: np.ndarray
     return wrong, behind
 
 
+UNDER_FACE = 0.035           # m behind the visible face: up to here the head's own skin, further back a hat's brim
+UNDER_TEMPLE = 0.012         # the same without a hat: hair may lie closer behind a cheek
+HAT_EDGE = 0.03              # m over which a hat's colour gives way to the hair's
+
+
+def behind_face(V: np.ndarray, uv: np.ndarray, known: np.ndarray, face: np.ndarray, reach: float = UNDER_FACE
+                ) -> tuple[np.ndarray, np.ndarray]:
+    """Hidden points that the photo shows the face in front of: (just under it, far behind it). face: per point,
+    whether its pixel is face."""
+    front, there = known & face, ~known & face
+    just, far = np.zeros(len(V), bool), np.zeros(len(V), bool)
+    if front.sum() < 9 or not there.any():
+        return just, far
+    _, j = cKDTree(uv[front]).query(uv[there], k=9)
+    deep = np.median(V[front, 2][j], 1) - V[there, 2]
+    just[there], far[there] = deep < reach, deep >= reach
+    return just, far
+
+
 def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known: np.ndarray, rgba: np.ndarray,
                    proj, parts: np.ndarray, solid: np.ndarray, hair_above_y: float | None,
                    back_of_head: tuple | None, pose: dict | None = None, limbs=None, own_hands: bool = False,
-                   skirt: tuple | None = None) -> tuple[np.ndarray, np.ndarray, dict] | None:
+                   skirt: tuple | None = None, hat: bool = False) -> tuple[np.ndarray, np.ndarray, dict] | None:
     """For the welded mesh: (vertices, labels) soft shares, (labels, vertices, 3) each label's colour at every
     vertex, and stats. Label 0 is hair, the others are the photo's materials (post/hidden.py)."""
     mats = hidden.read_materials(rgba, parts, solid, pose)
@@ -422,6 +442,12 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
             side = (V[:, 2] > ear_z) | ((inset < EAR_STICKS_OUT) & (V[:, 2] > ear_z - EAR_DEPTH))
             seeds[~known & bare & side & (V[:, 1] < hair_above_y)] = 1
             seeds[~known & bare & on_neck(V, nape, cx, ear_z, half_w)] = 1
+        just, far = behind_face(V, uv, known, parts[iy, ix] == hidden.SKIN_PARTS[-1],
+                                UNDER_FACE if hat else UNDER_TEMPLE)
+        seeds[just] = 1                               # hair or hat ends where the face begins
+        target &= ~just
+        if hat:                                       # its brim passes behind the ears
+            seeds[far & (V[:, 1] > (nape_y if back_of_head is not None else hair_above_y))] = -1
         seeds[target & (seeds != 1)] = 0
         if own_hands and hair_seen.sum() > 50:        # or it runs on down a back that no seed says is cloth
             ends = float(np.percentile(V[hair_seen, 1], 1)) - HAIR_ENDS
@@ -476,6 +502,11 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
     if own_hands and hand_px is not None:
         seeds[~known & hand_px[iy, ix]] = -1
     seeds[~known & ((own_arm > 0) | behind)] = -1     # an arm goes by its own seen side, the cloth by its own
+    if back_of_head is not None:                      # under the chin: by its row it is the collar's, but it is throat
+        nape_y, ear_z, cx, half_w = back_of_head
+        throat = (np.abs(V[:, 0] - cx) < half_w) & (V[:, 1] > nape_y - 0.1) & (V[:, 2] > ear_z - half_w)
+        just, _ = behind_face(V, uv, known, np.isin(parts[iy, ix], hidden.SKIN_PARTS) & throat)
+        seeds[just] = -1
     seeds[is_hair] = -1
     lab = 1 + hidden.spread(graph, seeds)
     skin = np.asarray(mats.skin, bool)
@@ -494,6 +525,12 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
     glare = is_glare(vc, base[lab], vn[:, 2]) > 0.3
     for g in range(len(base)):
         own = np.tile(base[g], (n, 1))
+        if g == 0 and hat and hair_above_y is not None:                 # the hat's colour above, the hair's below
+            top = hair_above_y + HAT_EDGE
+            above, below = hair_seen & (V[:, 1] > top), hair_seen & (V[:, 1] < top - HAT_EDGE)
+            if min(above.sum(), below.sum()) > 50:
+                k = np.clip((V[:, 1:2] - top) / HAT_EDGE + 1, 0, 1)
+                own = k * np.median(vc[above], 0) + (1 - k) * np.median(vc[below], 0)
         if g > 0 and mats.skin[g - 1]:                # skin differs from limb to limb (pale arms, tanned legs)
             for t in np.unique(limb):
                 part = known & (lab == g) & (limb == t)
@@ -533,7 +570,8 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
                  parts: np.ndarray | None = None, hair_above_y: float | None = None,
                  back_of_head: tuple | None = None, solid: np.ndarray | None = None,
                  pose: dict | None = None, limbs=None, own_hands: bool = False,
-                 skirt: tuple | None = None) -> tuple[np.ndarray, dict]:
+                 skirt: tuple | None = None, beard: np.ndarray | None = None, hat: bool = False,
+                 work_hair=None) -> tuple[np.ndarray, dict]:
     """low: decimated mesh with UVs; occlusion is tested against it too, because the baked texel positions lie
     on it (testing them against the dense mesh blocked concave spots such as eye sockets, where the decimated
     surface sits a few millimetres behind the dense one).
@@ -541,7 +579,8 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
     rgba: person.png as float (H, W, 4) in [0, 1]; proj: anything with px(points) -> pixels (Projection,
     FaceWarp); parts: prep's part labels in the same frame; solid: the person's mask when rgba has holes in it
     (hands taken out by mask_hands); limbs: the arms post/split.py cut free (blender/limbs.py);
-    own_hands: the statue's hands stay and are painted; skirt: see under_skirt_top.
+    own_hands: the statue's hands stay and are painted; skirt: see under_skirt_top; beard: see beard_mask;
+    hat: what the labels call hair is mostly a hat; work_hair: file for each vertex's share of hair.
     Hidden surface above `hair_above_y` (the brows) and on the back of the head is hair.
     Returns (tex, tex, 3) float and stats.
     """
@@ -560,7 +599,7 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
     known = (vw > 0.5) & (vn[:, 2] > SOURCE_FACING)
     found = None if parts is None else hidden_colours(weld, vn, vc, known, rgba, proj, parts,
                                                       rgba[..., 3] > 0.5 if solid is None else solid,
-                                                      hair_above_y, back_of_head, pose, limbs, own_hands, skirt)
+                                                      hair_above_y, back_of_head, pose, limbs, own_hands, skirt, hat)
     if found is None:
         fill = harmonic_fill(weld, np.where(known[:, None], vc, 0.0), known)
         found = np.ones((len(fill), 1)), fill[None], {"hair_sources": 0, "materials": 0}, None, {}, \
@@ -585,15 +624,29 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
         if g == 0 and stats["hair_sources"]:
             hair = parts == HAIR
             axis = weld.vertices[known][:, [0, 2]].mean(0) if back_of_head is None else back_of_head[2:0:-1]
-            c = c * hidden.strands(P[on], axis, hidden.hair_contrast(rgba[..., :3], hair))[:, None]
+            if not hat:
+                c = c * hidden.strands(P[on], axis, hidden.hair_contrast(rgba[..., :3], hair))[:, None]
         if g - 1 in stripes and g > 0:
             c = (c + stripes[g - 1].at(P[on], N[on], weld, proj, mats, vc, known & (share.argmax(1) == g))).clip(0, 1)
         elif cloth is not None and g > 0 and not mats.skin[g - 1]:
             c = c * cloth.at(P[on], N[on], proj, mats.colour[g - 1])[:, None]
         fill[on] += s[on, g, None] * c
-    tw = tw * (1 - is_glare(tc, fill, N[:, 2]))
+    hairy = np.zeros(len(P))                          # in the photo's beard: neither glare nor a cheek's odd edge
+    if beard is not None and mats is not None:
+        uv = np.round(proj.px(weld.vertices)).astype(int)
+        there = known & beard[uv[:, 1].clip(0, beard.shape[0] - 1), uv[:, 0].clip(0, beard.shape[1] - 1)]
+        if there.sum() > 30:
+            hairy = bilinear(ndimage.gaussian_filter(beard.astype(np.float32), 1.5)[..., None], proj.px(P))[:, 0]
+            of_skin = s[:, [g + 1 for g in range(share.shape[1] - 1) if mats.skin[g]]].sum(1)
+            w, c = grown(weld.vertices, there, vc, P)
+            w = w * of_skin
+            on = w > 0
+            scale = float(np.ptp(uv[:, 1]) / max(np.ptp(weld.vertices[:, 1]), 1e-6))
+            c[on] *= bristles(rgba, beard, P[on], scale)[:, None]
+            fill = fill * (1 - w[:, None]) + c.clip(0, 1) * w[:, None]
+    tw = tw * (1 - (1 - hairy) * is_glare(tc, fill, N[:, 2]))
     if cheeks.any():
-        on = np.einsum("nk,nk->n", fb, cheeks[fv].astype(float))
+        on = np.einsum("nk,nk->n", fb, cheeks[fv].astype(float)) * (1 - hairy)
         tw = tw * (1 - on * (1 - smoothstep(*CHEEK_FACING, N[:, 2]) * bilinear(face_rim(parts)[..., None],
                                                                             proj.px(P))[:, 0]))
     if wrong.any():
@@ -622,6 +675,8 @@ def make_texture(low: trimesh.Trimesh, texpos: np.ndarray, texnrm: np.ndarray, r
     if (~ok).any():
         _, (iy, ix) = ndimage.distance_transform_edt(~ok, return_indices=True)
         tex = tex[iy, ix]
+    if stats["hair_sources"]:
+        np.save(work_hair, share[inv, 0].astype(np.float32)) if work_hair is not None else None
     return tex, {"visible_vertices": float(known.mean()), "photo_texels": float((tw > 0.5).mean()), **stats}
 
 

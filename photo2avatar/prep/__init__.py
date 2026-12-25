@@ -17,10 +17,12 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
+from scipy import ndimage
 
 from . import geometry
 from .face import FACE_OVAL, PARTS, detect_face, detect_face_zoomed, part_labels
-from .mask import isolate_person, relabel_hair, settle_hairline
+from .glasses import find_glasses, take_off
+from .mask import ACCESSORIES, hat_as_hair, isolate_person, relabel_hair, settle_hairline
 from .matting import matte
 
 OUT_SIZE = 1024
@@ -226,6 +228,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     m = isolate_person(matte(img) if alpha is None else alpha, labels, face.box, margin_px=max(img.size) / 128)
     if not m.person_found:
         warnings.append("person segmentation failed; kept the whole matte")
+    labels, hat = hat_as_hair(labels, m.alpha > 0.5, face.box)
     oval = face.landmarks[FACE_OVAL, :2].round().astype(int)
     oval[:, 0] = oval[:, 0].clip(0, img.width - 1)
     oval[:, 1] = oval[:, 1].clip(0, img.height - 1)
@@ -252,6 +255,19 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     face_h = float(np.ptp(face.landmarks[FACE_OVAL, 1]))
     lab = np.where(np.asarray(a8) > 0, np.asarray(lab), 0).astype(np.uint8)
     lab = settle_hairline(np.asarray(rgb), lab, face_h * math.sqrt(abs(np.linalg.det(M[:2, :2]))))
+    seen = np.asarray(rgb, np.float32) / 255
+    glasses = find_glasses(seen, lab, geometry.apply(M, face.landmarks))
+    if glasses is not None and glasses.hides_eyes:
+        warnings.append("dark glasses hide the eyes; a photo without them gives the real face")
+        glasses = None
+    if glasses is not None:                  # off the skin; rig/glasses.py builds them again as an object
+        bare = take_off(seen, glasses.mask, glasses.dirty)
+        rgb = Image.fromarray((bare * 255 + 0.5).astype(np.uint8))
+        _, (iy, ix) = ndimage.distance_transform_edt(glasses.mask | (lab == ACCESSORIES), return_indices=True)
+        lab = np.where(glasses.mask, lab[iy, ix], lab)
+    (out / "glasses.json").unlink(missing_ok=True)
+    if glasses is not None:
+        (out / "glasses.json").write_text(json.dumps(glasses.to_dict()))
     lab = Image.fromarray(lab, "L")
     lab.save(out / "parts.png")
     person = calm_neck(rgb, np.asarray(lab), geometry.apply(M, face.landmarks))
@@ -261,7 +277,10 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
 
     source = load_image(image, max_side=SOURCE_SIDE) if max(img.size) >= MAX_INPUT_SIDE else img
-    relight(uncast(source, cast), light).save(out / "source.jpg", quality=95)
+    source_light = relight(uncast(source, cast), light)
+    if glasses is not None:
+        source_light = _patched(source_light, bare, glasses.mask, M, source.width / img.width)
+    source_light.save(out / "source.jpg", quality=95)
 
     lm = face.landmarks.copy()
     k = math.sqrt(abs(np.linalg.det(M[:2, :2])))
@@ -280,13 +299,32 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, li
     meta = {
         "source": str(Path(image).name), "source_size": list(img.size), "size": out_size,
         "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, "framing": framing, "light": light,
-        "coloured_light": cast is not None,
+        "coloured_light": cast is not None, "hat": hat,
         "source_scale": source.width / img.width, "pose": pose, **asdict(res),
     }
     meta.pop("out_dir")
     (out / "face.json").write_text(json.dumps(meta, indent=1))
     preview(img, person, lab, lm).save(out / "preview.jpg", quality=88)
     return res
+
+
+def _patched(source: Image.Image, bare: np.ndarray, mask: np.ndarray, M: np.ndarray, scale: float) -> Image.Image:
+    """The full-resolution photo with `mask` (in person.png's frame) taken from `bare`, a picture in that frame."""
+    a = np.asarray(source, np.float32) / 255
+    ys, xs = np.nonzero(mask)
+    corners = np.array([[xs.min(), ys.min()], [xs.max(), ys.min()], [xs.min(), ys.max()], [xs.max(), ys.max()]], float)
+    q = geometry.apply(np.linalg.inv(M), corners) * scale
+    (x0, y0), (x1, y1) = np.floor(q.min(0)).astype(int) - 3, np.ceil(q.max(0)).astype(int) + 4
+    x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, source.width), min(y1, source.height)
+    y, x = np.mgrid[y0:y1, x0:x1]
+    uv = geometry.apply(M, np.c_[x.ravel(), y.ravel()] / scale)
+    at = [uv[:, 1], uv[:, 0]]
+    w = ndimage.map_coordinates(ndimage.gaussian_filter(mask.astype(np.float32), 0.7), at, order=1).reshape(x.shape)
+    w = np.clip(2 * w, 0, 1)[..., None]
+    c = np.stack([ndimage.map_coordinates(bare[..., k], at, order=1) for k in range(3)], -1).reshape(*x.shape, 3)
+    a = a.copy()
+    a[y0:y1, x0:x1] = a[y0:y1, x0:x1] * (1 - w) + c * w
+    return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
 
 
 PART_COLORS = {1: (120, 60, 20), 2: (240, 170, 140), 3: (255, 210, 120), 4: (70, 110, 220), 5: (200, 60, 200)}

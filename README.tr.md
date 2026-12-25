@@ -126,6 +126,7 @@ ve kendi lisanslarına tabidir:
 | **TripoSG** (varsayılan) | şekil | 8 GB | MIT | **photo2avatar'ın kendi yazımı (MIT)**, aşağıya bakın |
 | Hunyuan3D-2.1 (yalnız `--where hf`) | şekil + PBR doku | şekil 10 GB, doku 21 GB | Tencent Hunyuan Community: **AB, Birleşik Krallık ve Güney Kore'de geçersiz** | aynı, yazarların Space'inde çalışır |
 | TRELLIS (yalnız `--where hf`) | şekil + doku | 16 GB | MIT | MIT, topluluk Space'inde çalışır |
+| TRELLIS.2 (`--where hf --backend trellis2`) | şekil + doku | 24 GB | MIT | denenmedi: Space'i ücretsiz hesabın verdiğinden uzun GPU süresi istiyor |
 
 Her arka uçtan yalnızca şekil alınır; doku her zaman sizin fotoğrafınızdan gelir.
 
@@ -150,7 +151,9 @@ Diğer modeller ve varlıklar: GNM kafa modeli (Apache-2.0, isteğe bağlı, `se
 sıkıştırma için glTF-Transform (MIT, `npx` ile çalışır), web oynatıcısında three.js (MIT). İskelet, deri ağırlıkları,
 hareketler, dudak senkronu ve oynatıcı photo2avatar'ın kendisinindir.
 
-Yüz kalıptan gelir: MPFB insanı (CC0) MediaPipe'ın 478 noktasıyla heykelin yüzüne uydurulur; saç ve
-giysi heykelin kendi yüzeyidir. Ayrıntılar İngilizce README'de ("Face rig and skeleton").
+Yüz kalıptan gelir: MPFB insanı (CC0) MediaPipe'ın 478 noktasıyla heykelin yüzüne uydurulur; giysi heykelin
+kendi yüzeyidir. Saç uzunluğunu, dış çizgisini ve rengini heykelden alır ama tutam tutam yeniden kurulur. Gözlük
+fotoğraftan silinip ayrı bir nesne olarak yapılır; koyu camlı gözlüğün arkasındaki gözler tahmindir. Sakal ve şapka da
+tanınır; şapkanın altında heykelin kendi saçı kalır. Ayrıntılar İngilizce README'de ("Face rig and skeleton").
 
 Lisans: MIT. Ayrıntılar için [README.md](README.md).

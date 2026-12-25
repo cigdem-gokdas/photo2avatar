@@ -22,6 +22,13 @@ First usable version.
   the weave of a garment on the sides the photo does not show.
 - `--pose auto|keep|free`: a full body whose arms or legs touch something keeps the photo's pose, or is cut free on
   request. `--light` for photos taken in the shade.
+- No mask: the skin beside the face takes the face's own light and hue, a fine skin pattern runs over both, and the
+  cheeks come in to the photo's outline, so faces are no longer square.
+- Glasses are taken off the photo and built again as an object on the head. Dark glasses give a warning instead.
+- Hair is an object of its own: locks combed over an even volume, on a head that is clean skin all round, so hair and
+  skin no longer run into each other. Its length, outline and colours are the photo's; the strands are made up. Under a hat the statue's own hair stays.
+- Likeness check: the finished face is measured against the photo; a build that misses it ends with a warning.
+- Beards go on round the jaw, hats keep their own colour, and hair or a hat close to the face no longer tears.
 - Our own skeleton and skin weights, ten motions inside the GLB, and our own web player (`photo2avatar/player`) with
   Turkish and English lip sync, blinks, gaze and moods.
 - `--where hf`: shape from the TripoSG, TRELLIS or Hunyuan3D-2.1 Hugging Face Space, oriented automatically

@@ -21,6 +21,7 @@ from pathlib import Path
 SPACES = {
     "triposg": "VAST-AI/TripoSG",
     "trellis": "trellis-community/TRELLIS",
+    "trellis2": "microsoft/TRELLIS.2",
     "hunyuan": "tencent/Hunyuan3D-2.1",
 }
 
@@ -62,6 +63,12 @@ def _call(backend: str, image: Path, seed: int) -> str:
         out = c.predict(handle_file(prompt), [], seed, 7.5, 12, 3.0, 12, "stochastic", 0.5, 1024,
                         api_name="/generate_and_extract_glb")
         return out[2] or out[1]
+    if backend == "trellis2":                 # untested to the end: it asks for more GPU time than a free account has
+        c.predict(api_name="/start_session")
+        prompt = c.predict(handle_file(str(image)), api_name="/preprocess_image")
+        out = c.predict(image=handle_file(prompt["path"] if isinstance(prompt, dict) else prompt), seed=seed,
+                        resolution="1024", decimation_target=300_000, texture_size=1024, api_name="/generate_glb")
+        return out[0] if isinstance(out, (list, tuple)) else out
     if backend == "hunyuan":
         out = c.predict(handle_file(str(image)), None, None, None, None, 30, 5.0, seed, 384, True, 8000, False,
                         api_name="/shape_generation")

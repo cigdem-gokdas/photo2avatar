@@ -102,6 +102,48 @@ def matte(o):
             gloss(bsdf, 1.0, 0.1)
 
 
+def import_shell(path, name, weld):
+    """One mesh object from a GLB."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    new = [o for o in bpy.data.objects if o not in before]
+    meshes = [o for o in new if o.type == "MESH"]
+    for o in new:
+        if o.type != "MESH":
+            bpy.data.objects.remove(o)
+    shell = meshes[0]
+    if len(meshes) > 1:
+        bpy.context.view_layer.objects.active = shell
+        for o in bpy.context.scene.objects:
+            o.select_set(o in meshes)
+        bpy.ops.object.join()
+    shell.name = shell.data.name = name
+    bpy.context.view_layer.objects.active = shell
+    for o in bpy.context.scene.objects:
+        o.select_set(o is shell)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    if weld:
+        # glTF splits vertices along UV seams; bone heat needs one connected surface (UVs live on the
+        # face corners in Blender, so welding loses nothing)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.remove_doubles(threshold=1e-6)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return shell
+
+
+def from_nearest(weights, of, to):
+    """Per-vertex weights of one mesh for another that lies along it."""
+    from mathutils.kdtree import KDTree
+
+    kd = KDTree(len(of.data.vertices))
+    for v in of.data.vertices:
+        kd.insert(v.co, v.index)
+    kd.balance()
+    j = [kd.find(v.co)[1] for v in to.data.vertices]
+    return {bone: w[j] for bone, w in weights.items()}
+
+
 def heat_weights(shell, rig, sides=("Left", "Right")):
     """Blender's automatic (bone heat) weights for the whole statue, as {bone: per-vertex array}; vertices
     the heat solve leaves empty copy their nearest weighted neighbour."""
@@ -1081,31 +1123,7 @@ def main():
                         objs[role].active_material.node_tree.links.remove(link)
 
     # hair and clothes from the statue, skinned to head / neck / upper spine
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=p["shell"])
-    new = [o for o in bpy.data.objects if o not in before]
-    meshes = [o for o in new if o.type == "MESH"]
-    for o in new:
-        if o.type != "MESH":
-            bpy.data.objects.remove(o)
-    shell = meshes[0]
-    if len(meshes) > 1:
-        bpy.context.view_layer.objects.active = shell
-        for o in bpy.context.scene.objects:
-            o.select_set(o in meshes)
-        bpy.ops.object.join()
-    shell.name = shell.data.name = "outfit"
-    bpy.context.view_layer.objects.active = shell
-    for o in bpy.context.scene.objects:
-        o.select_set(o is shell)
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    if p.get("full"):
-        # glTF splits vertices along UV seams; bone heat needs one connected surface (UVs live on the
-        # face corners in Blender, so welding loses nothing)
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.mesh.remove_doubles(threshold=1e-6)
-        bpy.ops.object.mode_set(mode="OBJECT")
+    shell = import_shell(p["shell"], "outfit", p.get("full"))
     matte(shell)
     shell.parent = rig
     n = len(shell.data.vertices)
@@ -1114,13 +1132,16 @@ def main():
     gl = co.reshape(-1, 3) @ TO_BLENDER                      # Blender -> glTF (inverse of an orthogonal map)
     full = bool(p.get("full"))
     if full:
+        whole = import_shell(p["whole"], "whole", True)
         if sides:
             cut_hands(shell, rig, sides)
+            cut_hands(whole, rig, sides)
         n = len(shell.data.vertices)
         co = np.empty(n * 3)
         shell.data.vertices.foreach_get("co", co)
         gl = co.reshape(-1, 3) @ TO_BLENDER
-        rule = heat_weights(shell, rig, sides)
+        rule = from_nearest(heat_weights(whole, rig, sides), whole, shell)
+        bpy.data.objects.remove(whole)
     else:
         rule = shell_weights(gl, p["weights"])
     # next to the template head the shell copies its weights, so both surfaces move together
@@ -1340,7 +1361,30 @@ def add_motions(p):
     return made
 
 
+def make_glasses(path):
+    """The frame (photo2avatar/rig/glasses.py) on the head bone."""
+    d = np.load(path)
+    me = bpy.data.meshes.new("glasses")
+    me.from_pydata([tuple(v) for v in b(d["verts"])], [], [tuple(int(i) for i in f) for f in d["faces"]])
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    me.update()
+    o = bpy.data.objects.new("glasses", me)
+    bpy.context.scene.collection.objects.link(o)
+    o.vertex_groups.new(name="Head").add(list(range(len(me.vertices))), 1.0, "REPLACE")
+    m = bpy.data.materials.new("glasses")
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (*(np.clip(d["rgb"], 0, 1) ** 2.2), 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.35
+    me.materials.append(m)
+    rig = bpy.data.objects["Armature"]
+    o.parent = rig
+    o.modifiers.new("Armature", "ARMATURE").object = rig
+
+
 def export(p):
+    if p.get("glasses"):
+        make_glasses(p["glasses"])
     follow_face(bpy.data.objects["outfit"], bpy.data.objects["body"], p.get("hair"))
     made = add_motions(p)
     for o in bpy.context.scene.objects:

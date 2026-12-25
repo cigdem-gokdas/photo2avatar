@@ -1,9 +1,9 @@
 """Clay render of a mesh through a given orthographic front projection (pixel = cx + s x, cy - s y in glTF).
 
-    blender -b --factory-startup -P render_front.py -- in.glb out.png s cx cy size
+    blender -b --factory-startup -P render_front.py -- in.glb out.png s cx cy size [--textured]
 
 The image lines up pixel for pixel with the photo the projection was fitted to, so face landmarks found on
-it are the geometry's own.
+it are the geometry's own. --textured keeps the mesh's own colours.
 """
 
 import math
@@ -23,7 +23,10 @@ def main():
     bs = clay.node_tree.nodes["Principled BSDF"]
     bs.inputs["Base Color"].default_value = (0.62, 0.55, 0.5, 1)
     bs.inputs["Roughness"].default_value = 0.55
-    for o in bpy.context.scene.objects:
+    shapes = {pb.custom_shape for o in bpy.context.scene.objects if o.type == "ARMATURE" for pb in o.pose.bones}
+    for o in shapes - {None}:
+        bpy.data.objects.remove(o)    # the importer's bone display shapes
+    for o in [] if "--textured" in a else bpy.context.scene.objects:
         if o.type == "MESH":
             o.data.materials.clear()
             o.data.materials.append(clay)

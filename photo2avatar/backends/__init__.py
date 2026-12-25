@@ -34,6 +34,7 @@ BACKENDS: dict[str, BackendSpec] = {
         "Tencent Hunyuan Community", "not licensed for use in the EU, the UK or South Korea",
     ),
     "trellis": BackendSpec("trellis", "TRELLIS", "shape + texture", 16, None, "MIT", "MIT"),
+    "trellis2": BackendSpec("trellis2", "TRELLIS.2", "shape + texture", 24, None, "MIT", "MIT"),
 }
 
 DEFAULT_BACKEND = "triposg"

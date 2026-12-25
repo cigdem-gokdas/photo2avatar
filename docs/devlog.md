@@ -491,3 +491,24 @@ code for them was written new, from what an avatar has to do, not from that proj
   the end of that throat standing off like a collar. Each has its own remedy (`calm_neck`, `bare_skin`, `settle`).
 - **Twigs.** The generated shape turns a loose strand into a stick. What is thinner than a lock is laid back onto the
   hair (`post/wisps.py`), and hair hanging down the back, once painted as shirt, is found by standing out from it.
+- **Still a mask, though the light was even.** Rendered as clay the head was one smooth surface; only its colour changed.
+  The filled cheek had luminance 0.53 where the photographed front had 0.38, and no pores. The sides now take the
+  front's light and hue along the surface (`rig/texture.py`, `even_tone`), and the skin's own fine pattern.
+- **Square faces.** The template followed the photo's jaw to a millimetre, but the statue's cheeks stood 3-6 mm past it
+  on both sides. Its skin is drawn in to the photo's outline (`rig/outline.py`), not on heads turned away.
+- **Half a pair of glasses.** Part labels catch scraps of a frame, and the generator turns them into bumps. The rims are
+  traced from the middle of each lens, filled with clean skin before the shape is made, and built as rounded bars
+  that hang on the head bone (`prep/glasses.py`, `rig/glasses.py`). Eyes behind dark lenses cannot be known.
+- **Beards and hats.** A beard was taken for shadow and a beanie for skin or hair. Both have masks of their own now.
+- **Shards at the temples.** Skin follows the photo, hair a few millimetres over it does not, and the triangles between
+  them folded. The move is evened out there, near the face only: further off, locks sank into the shoulders.
+- **Colours running into each other.** The statue is one skin over head, hair and clothes, and the photo's border
+  between hair and cheek never quite meets the shape's. Every repair of that border left another seam. Now the head is the
+  clean template all round, and the statue's hair only says where hair is: it becomes an even volume with locks combed
+  over it (`rig/hair.py`). The statue's neck stays, its cut edge laid under the jaw.
+- **A repair that made folds.** Evening out a move along the mesh, sliver by sliver, turned 75 folded triangles into
+  577, and they were the scratches on the throat. Averaged over distance in space they go down to one.
+- **Is it them?** Every build now ends with a measurement: the avatar's face is drawn from the front, read by the
+  detector that read the photo, and both sets of features are laid over each other. Thirteen builds came out 0.6 to
+  3.3% of the eye distance apart; two different people are about 6% apart, so a warning starts at 5%. It measures
+  proportions, not skin or hair (`likeness.py`).

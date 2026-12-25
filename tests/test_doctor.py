@@ -36,7 +36,7 @@ def test_gpu_found_and_missing():
 def test_backends_by_vram():
     c = doctor.check_backends(8188)                 # an "8 GB" card
     assert c.status == OK
-    assert "triposg yes" in c.detail and "hunyuan, trellis via `--where hf`" in c.detail
+    assert "triposg yes" in c.detail and "hunyuan, trellis, trellis2 via `--where hf`" in c.detail
     assert doctor.check_backends(6 * 1024).status == WARN
     assert doctor.check_backends(None).status == WARN
 

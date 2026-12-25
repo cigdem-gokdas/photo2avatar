@@ -172,6 +172,20 @@ def cmd_build(args: argparse.Namespace) -> int:
             render_views(mesh, png, textured=tex)
         except BlenderError as e:
             print(f"  preview skipped: {e}", file=sys.stderr)
+    from .likeness import FAR, check
+
+    try:
+        off = check(out)
+    except (BlenderError, *CAUGHT) as e:
+        print(f"  likeness not checked: {e}", file=sys.stderr)
+    else:
+        if off is None:
+            print("  warning: no face was found on the finished avatar; look at the preview", file=sys.stderr)
+        elif off > FAR:
+            print(f"  warning: another face than the photo's ({off:.1%} of the eye distance, not below {FAR:.0%}); "
+                  "try another --seed or a sharper photo from the front", file=sys.stderr)
+        else:
+            print(f"  likeness: features within {off:.1%} of the eye distance of the photo's")
     print(f"avatar:  {final}\npreview: {out / 'avatar' / 'views.png'}")
     return 0
 

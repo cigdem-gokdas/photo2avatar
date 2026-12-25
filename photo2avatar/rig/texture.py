@@ -86,10 +86,98 @@ def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol
     statue.visual.material.baseColorTexture = out
 
 
+TONE_NEAR, TONE_FAR = 0.007, 0.045   # m: shades wider than the first are evened towards the average over the second
+EVEN_LIGHT, EVEN_HUE = 0.65, 0.85    # share of such a shade taken off, in brightness and in hue
+EVEN_MOST = 0.45                     # natural log
+EVEN_FADE = (0.005, 0.045)           # m from the head: the statue beside it moves along up to the first, fading out
+
+
+def even_tone(img: np.ndarray, X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, use: np.ndarray,
+              hold: np.ndarray | None = None, shell: trimesh.Trimesh | None = None) -> np.ndarray:
+    """The head's texture with its skin in one light. The front of the face carries the photo's shadows (beside the
+    nose, round the mouth) and the sides one plain tone, so the face looked like a mask put on, though the surface
+    is one. Only wide shades go: lines, spots, lips and brows are finer or keep their distance to the skin round them.
+
+    use: (n,) bool, the vertices that show; hold: (n,) 0-1, where nothing may change (a beard);
+    shell: the statue's kept surface; its texture moves along beside the head (in place), or a line showed there."""
+    size = img.shape[0]
+    T = tris[use[tris].all(1)]
+    uv = tri_uv[use[tris].all(1)]
+    on = np.unique(T)
+    if len(on) < 200:
+        return img
+    at = np.zeros((len(X), 2))
+    at[T.ravel()] = uv.reshape(-1, 2)
+    soft = ndimage.uniform_filter(img, (5, 5, 1))
+    c = np.log(bilinear(soft, np.c_[at[on, 0] * size, (1 - at[on, 1]) * size]) + 0.02)
+    P = X[on]
+    m = trimesh.Trimesh(X, T, process=False)
+    area = np.zeros(len(X))
+    np.add.at(area, T.ravel(), np.repeat(m.area_faces / 3, 3))
+    free = np.ones(len(on)) if hold is None else 1 - hold[on]
+    # skin only: from the middle colour of the face's front, twice, so that hair and lips do not pull it
+    front = P[:, 2] > np.percentile(P[:, 2], 60)
+    tone = np.median(c[front], 0)
+    for _ in range(2):
+        near = np.abs(c - tone).max(1) < 0.5
+        if near.sum() < 100:
+            return img
+        tone = np.median(c[near], 0)
+    hue = c - c.mean(1, keepdims=True) - (tone - tone.mean())
+    skin = 1 - smoothstep(0.4, 0.6, np.abs(c.mean(1) - tone.mean()))
+    skin *= 1 - smoothstep(0.12, 0.2, hue[:, 0] - hue[:, 1])         # lips; a shadow's olive or grey is still skin
+    skin *= 1 - smoothstep(0.3, 0.45, np.abs(hue).max(1))
+    w = skin * area[on] * free
+    tree = cKDTree(P)
+
+    def smooth(r, value=None):
+        d = tree.sparse_distance_matrix(tree, 2.5 * r, output_type="coo_matrix").tocsr()
+        d.data = np.exp(-0.5 * (d.data / r) ** 2)
+        d.setdiag(1.0)
+        if value is not None:
+            return d @ (value * area[on]) / np.maximum(d @ area[on], 1e-12)
+        total = d @ w
+        return (d @ (c * w[:, None])) / np.maximum(total, 1e-12)[:, None], total
+
+    small, much = smooth(TONE_NEAR)
+    wide, _ = smooth(TONE_FAR)
+    move = np.where((much > 1e-9)[:, None], wide - small, 0.0)
+    light = move.mean(1, keepdims=True)
+    lips = smooth(0.003, smoothstep(0.08, 0.16, hue[:, 0] - hue[:, 1]))[:, None]             # they keep their red
+    move = (EVEN_LIGHT * light + EVEN_HUE * (1 - lips) * (move - light)).clip(-EVEN_MOST, EVEN_MOST)
+    move *= free[:, None]
+    every = np.zeros((len(X), 3))
+    every[on] = move
+    if shell is not None:
+        V, F = np.asarray(shell.vertices), np.asarray(shell.faces)
+        d, j = tree.query(V, k=8)
+        near = 1 / (d + 0.001) ** 2
+        there = np.einsum("ij,ijk->ik", near, move[j]) / near.sum(1, keepdims=True)
+        there *= smoothstep(EVEN_FADE[1], EVEN_FADE[0], d[:, 0])[:, None]
+        F = F[(np.abs(there).max(1) > 1e-4)[F].any(1)]
+        if len(F):
+            done = shaded(statue_texture(shell), np.asarray(shell.visual.uv)[F], there[F])
+            shell.visual.material.baseColorTexture = Image.fromarray((done * 255 + 0.5).astype(np.uint8))
+    return shaded(img, uv, every[T])
+
+
+def shaded(img: np.ndarray, uv: np.ndarray, move: np.ndarray) -> np.ndarray:
+    """The texture with triangles (uv: (t, 3, 2)) made lighter or darker by exp(move), (t, 3, 3) per corner."""
+    tid, bary = rasterize(uv, img.shape[0])
+    ok = tid >= 0
+    out = img.astype(float)
+    out[ok] = (out[ok] + 0.02) * np.exp(np.einsum("ij,ijk->ik", bary[ok].astype(float), move[tid[ok]])) - 0.02
+    if (~ok).any():                                  # the texels beside an island repeat its edge
+        far, (iy, ix) = ndimage.distance_transform_edt(~ok, return_indices=True)
+        edge = ~ok & (far <= 1.5)
+        out[edge] = out[iy[edge], ix[edge]]
+    return out.clip(0, 1)
+
+
 def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: trimesh.Trimesh,
                  mouth: np.ndarray, eyes: np.ndarray | None = None, eye_ring: np.ndarray | None = None,
                  side: np.ndarray | None = None, size: int = 2048, photo=None, photo_map=None,
-                 alpha: np.ndarray | None = None) -> np.ndarray:
+                 alpha: np.ndarray | None = None, grain=None) -> np.ndarray:
     """Colour every texel of the fitted head from the statue surface just outside it (rays along -normal).
 
     mouth: vertices inside the mouth (dark). eyes / eye_ring / side (template x of each vertex): the lids get
@@ -97,6 +185,7 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
     photo (post.texture.PhotoSource) + photo_map (person.png pixels of 3D points) + alpha (person.png alpha):
     where the face looks at the camera and nothing is in front of it, colour comes straight from the
     full-resolution photo instead of the statue's texture atlas (a few pixels per millimetre more).
+    grain: brightness factors of skin at 3D points, for the sides the photo does not show: without pores they were wax.
     """
     tex_img = statue_texture(statue)
     tid, bary = rasterize(tri_uv, size)
@@ -121,6 +210,11 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
         _, vi = cKDTree(statue.vertices).query(P[miss])
         cuv = statue.visual.uv[vi]
         col[miss] = bilinear(tex_img, np.c_[cuv[:, 0] * W, (1 - cuv[:, 1]) * H])
+    if grain is not None:
+        front = N[:, 2] > 0.8
+        tone = np.median(col[front], 0) if front.any() else np.median(col, 0)
+        like = 1 - smoothstep(0.25, 0.45, np.abs(np.log((col + 0.02) / (tone + 0.02))).max(1))
+        col = (col * grain(P)[:, None] ** like[:, None]).clip(0, 1)
     if photo is not None and photo_map is not None:
         uvp = photo_map.px(P)
         w = smoothstep(*PHOTO_FACING, N[:, 2])

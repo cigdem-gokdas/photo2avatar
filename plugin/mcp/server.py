@@ -161,8 +161,8 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
     out_dir: output folder (default: out/<photo name> next to the photo).
     where: "local" (this GPU) or "hf": the shape is made on the model's public Hugging Face Space, which
         uploads the photo to a third party. Use "hf" only when the user has agreed to that.
-    backend: "triposg"; with where="hf" also "trellis" or "hunyuan" (Hunyuan3D's license does not cover the
-        EU, the UK or South Korea).
+    backend: "triposg"; with where="hf" also "trellis", "trellis2" (untested) or "hunyuan" (Hunyuan3D's license
+        does not cover the EU, the UK or South Korea).
     pose: full bodies: "auto" keeps the photo's pose when an arm or a leg touches something, "keep" always,
         "free" makes the limbs movable even then (seams can tear).
     light: brighter colours for a photo taken in the shade, e.g. 2.
