@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import Delaunay, cKDTree
 
 
 @dataclass
@@ -101,6 +102,34 @@ EYE_GROUPS = [
 ]
 
 
+# the face's outline, chin to temples; above the brows it follows the hairline, which clay does not show
+OUTLINE_LOW = [356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93,
+               234, 127]
+OUTLINE_HIGH = [10, 338, 297, 332, 284, 251, 389, 162, 21, 54, 103, 67, 109]
+
+
+def outline_shift(src: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """Displacements with the outline's made believable. A detector slides its outline points along the outline,
+    and guesses the upper ones: taken at their word they pulled temples in and the hair off the cheeks. The
+    outline moves with the features inside it (an affine map), and beyond that only squarely in or out."""
+    out = d.copy()
+    n = len(d)
+    if n < 468:
+        return out
+    inner = np.setdiff1d(np.arange(468), OUTLINE_LOW + OUTLINE_HIGH)
+    A = np.c_[src, np.ones(n)]
+    M, *_ = np.linalg.lstsq(A[inner], d[inner], rcond=None)
+    base = A @ M
+    out[OUTLINE_HIGH] = base[OUTLINE_HIGH]
+    c = src[inner].mean(0)
+    v = src[OUTLINE_LOW] - c
+    v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    more = ((d - base)[OUTLINE_LOW] * v).sum(1)
+    near_top = np.clip((src[OUTLINE_LOW, 1] - src[[127, 356], 1].mean()) / (0.25 * np.ptp(src[:, 1]) + 1e-9), 0, 1)
+    out[OUTLINE_LOW] = base[OUTLINE_LOW] + (more * near_top)[:, None] * v
+    return out
+
+
 class FaceWarp:
     """Projection plus a local 2D correction that moves the geometry's facial features onto the photo's.
 
@@ -117,7 +146,14 @@ class FaceWarp:
         d = np.asarray(photo_px, float) - self.src
         for g in EYE_GROUPS:
             d[g] = d[g].mean(0)
+        d = outline_shift(self.src, d)
         self.rbf = RBFInterpolator(self.src, d, kernel="thin_plate_spline", smoothing=1.0)
+        self.moved = d
+        self.hull = Delaunay(self.src)
+        rim = self.src[self.hull.convex_hull]             # the convex outline, densely
+        t = np.linspace(0, 1, 9)[None, :, None]
+        self.hull_pts = (rim[:, :1] * (1 - t) + rim[:, 1:] * t).reshape(-1, 2)
+        self.hull_tree = cKDTree(self.hull_pts)
         self.center = self.src.mean(0)
         self.radius = float(np.max(np.linalg.norm(self.src - self.center, axis=1)))
         self.fade = fade * 2 * self.radius
@@ -128,10 +164,177 @@ class FaceWarp:
         t = np.clip(1 - r / self.fade, 0, 1)
         return t * t * (3 - 2 * t)
 
+    def shift_at(self, uv: np.ndarray) -> np.ndarray:
+        """The spline among the landmarks; outside them it runs away and folds the hair beside the face over
+        itself, so there it passes into a plain weighted mean of the landmarks' displacements."""
+        out = self.rbf(uv)
+        far, _ = self.hull_tree.query(uv)
+        far[self.hull.find_simplex(uv) >= 0] = 0
+        t = np.clip(far / (0.35 * self.radius), 0, 1)
+        t = (t * t * (3 - 2 * t))[:, None]
+        away = np.nonzero(far > 0)[0]
+        for part in np.array_split(away, max(1, len(away) // 20000)):
+            if not len(part):
+                continue
+            d2 = ((uv[part, None] - self.src[None, ::3]) ** 2).sum(-1)
+            w = 1 / (d2 + (0.3 * self.radius) ** 2) ** 2
+            mean = w @ self.moved[::3] / w.sum(1, keepdims=True)
+            out[part] += t[part] * (mean - out[part])
+        return out
+
     def px(self, P: np.ndarray) -> np.ndarray:
         uv = self.proj.px(P)
         w = self.weight(uv)
         near = w > 0
         if near.any():
-            uv[near] += w[near, None] * self.rbf(uv[near])
+            uv[near] += w[near, None] * self.shift_at(uv[near])
         return uv
+
+
+BAND_ROUNDS = 60
+DEPTH_MOVE = 0.028           # m a point of the face moves forwards or back at most
+HUMAN = 0.65                 # share of the relief taken from a well-formed head, the rest from the photo's landmarks
+
+
+def reshape_face(V: np.ndarray, warp: FaceWarp, lm: np.ndarray, photo: np.ndarray,
+                 head: np.ndarray | None = None, faces: np.ndarray | None = None) -> np.ndarray:
+    """Vertices with the face in the photo's own proportions. The image-to-3D model draws a full body in one go,
+    and the face, a few pixels wide there, comes out as somebody else's: too narrow, the nose too long. Squeezing
+    the photo onto it (FaceWarp alone) keeps that wrong face; here the statue moves instead, by the same warp.
+
+    warp: statue -> photo; lm: (478, 3) landmarks on the statue, NaN where none; photo: (478, 3) the photo's
+    landmarks in pixels, the third column MediaPipe's depth (smaller is nearer); head: the same landmarks on a
+    well-formed head (the template), for the relief: generated faces are flat, with little more than half the depth
+    from the nose to the jaw's corners, and MediaPipe's depths from one picture fall short as well; faces: the
+    triangles, to smooth the band beside the face, which the move squeezes."""
+    from scipy.interpolate import RBFInterpolator
+
+    from ..rig.fit import graph_laplacian, umeyama
+
+    proj = warp.proj
+    w = warp.weight(proj.px(V))
+    near = w > 0
+    out = np.array(V, float)
+    out[near, :2] = proj.unproject(warp.px(V[near]))
+    seen = np.isfinite(lm).all(1)
+    seen[468:] = False                                # irises
+    if seen.sum() < 100:
+        return out
+    at = np.c_[proj.unproject(photo[:, :2]), -photo[:, 2] / proj.s]
+    z = at[:, 2].copy()
+    if head is not None:
+        ok = np.isfinite(head).all(1)
+        ok[468:] = False
+        s, R, t = umeyama(head[ok], at[ok])
+        ok[:468] = np.isfinite(head[:468]).all(1)
+        z[ok] = HUMAN * (s * head[ok] @ R.T + t)[:, 2] + (1 - HUMAN) * z[ok]
+    use = seen if head is None else seen & ok
+    # where the statue's face lies as a whole; its outline often sits on hair, so by the median
+    dz = z - lm[:, 2]
+    dz = (dz - np.median(dz[use])).clip(-DEPTH_MOVE, DEPTH_MOVE)
+    rbf = RBFInterpolator(photo[use, :2], dz[use], kernel="thin_plate_spline", smoothing=30.0)
+    hull = Delaunay(photo[use, :2])
+    rim = photo[use, :2][np.unique(hull.convex_hull)]
+    uv = proj.px(out[near])
+    far, i = cKDTree(rim).query(uv)
+    outside = hull.find_simplex(uv) < 0
+    far = np.where(outside, far, 0.0)
+    held = np.where(outside[:, None], 0.0, rbf(uv)[:, None])[:, 0]
+    if outside.any():                                 # on beyond the outline, evenly, and fading into the hair
+        d2 = ((uv[outside, None] - rim[None]) ** 2).sum(-1)
+        k = 1 / (d2 + (0.1 * warp.radius) ** 2) ** 2
+        held[outside] = k @ rbf(rim) / k.sum(1)
+    t = np.clip(1 - far / (0.6 * warp.radius), 0, 1)
+    fade = t * t * (3 - 2 * t)
+    front = np.nanmin(lm[use, 2]) - 0.02              # the back of the head stays
+    deep = ((out[near, 2] - front) / 0.09 + 1).clip(0, 1)     # over three times the largest move: nothing folds
+    fade *= deep * deep * (3 - 2 * deep)
+    out[near, 2] += fade * held.clip(-DEPTH_MOVE, DEPTH_MOVE)
+    if faces is not None:
+        # round the outline, a little inside it (the template covers the face itself) and further outside
+        inner, _ = cKDTree(rim).query(uv)
+        band = np.where(outside, 1 - inner / (0.45 * warp.radius), 1 - inner / (0.12 * warp.radius)).clip(0, 1)
+        middle, tall = (rim[:, 1].min() + rim[:, 1].max()) / 2, 0.55 * np.ptp(rim[:, 1])
+        soft = np.zeros(len(V))
+        soft[near] = np.minimum(2 * band, 1) * deep * (np.abs(uv[:, 1] - middle) < tall)
+        on = np.nonzero(soft > 0)[0]
+        L = graph_laplacian(len(V), np.asarray(faces))[on]
+        deg = np.maximum(np.asarray(L[np.arange(len(on)), on]).ravel(), 1)
+        for _ in range(BAND_ROUNDS):
+            for k in (0.5, -0.51):
+                out[on] -= k * (soft[on] / deg)[:, None] * (L @ out)
+    return out
+
+
+OUTLINE_MOVE = 0.03          # m the head's outline moves in or out at most
+
+
+def _spans(mask: np.ndarray, rows: np.ndarray, c: float, gap: int) -> np.ndarray:
+    """(n, 2) left and right end, in each row, of the run through column c; small gaps count as filled."""
+    out = np.full((len(rows), 2), np.nan)
+    for k, y in enumerate(rows):
+        x = np.nonzero(mask[y])[0]
+        if not len(x):
+            continue
+        cut = np.nonzero(np.diff(x) > gap)[0]
+        for a, b in zip(np.r_[0, cut + 1], np.r_[cut, len(x) - 1], strict=True):
+            if x[a] <= c <= x[b]:
+                out[k] = x[a], x[b] + 1
+    return out
+
+
+def match_outline(V: np.ndarray, faces: np.ndarray, proj: Projection, alpha: np.ndarray, photo: np.ndarray
+                  ) -> np.ndarray:
+    """Vertices with the head as wide, row by row, as the person's cut-out in the photo, from the mouth up: the
+    generated skull narrows too much above the brows, and hair lies flatter than it does. The face itself, already
+    in place, stays; the rows over it scale as a whole.
+
+    alpha: (h, w) 0-1 cut-out; photo: (478, 2+) landmarks in pixels."""
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import gaussian_filter1d
+
+    px = photo[:468, :2]
+    top, low, mouth = px[10, 1], px[152, 1], px[0, 1]
+    tall = low - top
+    c = float(px[[10, 168, 4], 0].mean())
+    uv = proj.px(V)
+    head = (uv[:, 1] < mouth + 0.3 * tall) & (np.abs(uv[:, 0] - c) < 1.5 * tall)
+    if head.sum() < 50:
+        return V
+    h, w = alpha.shape
+    im = Image.new("L", (w, h))
+    draw = ImageDraw.Draw(im)
+    for tri in uv[faces[head[faces].any(1)]]:
+        draw.polygon([tuple(p) for p in tri], fill=1)
+    statue = np.asarray(im) > 0
+    first = max(int(np.floor(uv[head, 1].min())), 0)
+    rows = np.arange(first, min(int(mouth), h))
+    if len(rows) < 10:
+        return V
+    gap = max(2, int(0.03 * tall))
+    a, b = _spans(alpha > 0.5, rows, c, gap), _spans(statue, rows, c, gap)
+    d = a - b
+    most = OUTLINE_MOVE * proj.s
+    # the dome's last rows are nearly flat: there a pixel up or down is many sideways
+    good = np.isfinite(d).all(1) & (rows > first + 0.12 * tall) & (a[:, 0] > 1) & (a[:, 1] < w - 1)
+    if good.sum() < 0.3 * len(rows):
+        return V
+    d = np.clip(d, -most, most)
+    out = np.array(V, float)
+    near = np.nonzero(head)[0]
+    y, x = uv[near, 1], uv[near, 0] - c
+    fade = np.clip((mouth - y) / (0.25 * tall), 0, 1)
+    fade = fade * fade * (3 - 2 * fade)
+    for side, sign in ((0, -1), (1, 1)):
+        dx = gaussian_filter1d(np.interp(rows, rows[good], d[good, side]), 0.06 * tall)
+        edge = gaussian_filter1d(np.interp(rows, rows[good], sign * (b[good, side] - c)), 0.03 * tall)
+        # the landmarks' own outline: inside it nothing moves, over the forehead the whole width does
+        oval = px[sign * (px[:, 0] - c) > 0.1 * tall]
+        inner = np.array([sign * (oval[np.abs(oval[:, 1] - r) < 0.05 * tall, 0] - c).max(initial=0) if sign > 0
+                          else (c - oval[np.abs(oval[:, 1] - r) < 0.05 * tall, 0]).max(initial=0) for r in rows])
+        inner = gaussian_filter1d(inner * (rows > top + 0.05 * tall), 0.06 * tall)
+        E, inn = np.interp(y, rows, edge), np.interp(y, rows, inner)
+        inn = np.minimum(inn, 0.8 * E)
+        t = np.clip((sign * x - inn) / np.maximum(E - inn, 1), 0, 1)
+        out[near, 0] += np.interp(y, rows, dx) * t * fade * (sign * x > 0) / proj.s
+    return out

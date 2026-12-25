@@ -20,6 +20,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folders", nargs="+", type=Path)
     ap.add_argument("--from", dest="start", choices=["post", "rig"], default="post")
+    ap.add_argument("--pose", choices=["auto", "keep", "free"], default="auto")
     ap.add_argument("--no-views", action="store_true")
     a = ap.parse_args(argv)
     for out in a.folders:
@@ -28,7 +29,7 @@ def main(argv=None) -> int:
             if not raw:
                 print(f"{out}: no raw mesh", file=sys.stderr)
                 return 1
-            postprocess(raw[0], out / "prep", out / "statue", render=False)
+            postprocess(raw[0], out / "prep", out / "statue", render=False, pose=a.pose)
         build_rig(out / "statue", out / "prep", out / "avatar")
         compress(out / "avatar" / "avatar.glb", out / "avatar.glb")
         if not a.no_views:

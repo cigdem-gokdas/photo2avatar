@@ -43,7 +43,8 @@ Works on Linux and on Windows through WSL2. No GPU? [Colab](#no-big-gpu) or `--w
      you. Hold the phone upright at chest height and let the person fill most of the picture's height: the
      face is only as detailed as its pixels (`prep` warns below 120 px).
    - Bust: head and shoulders, the face at least 300 px wide.
-   - Even light. Hard sun or a strong lamp from one side stays in the texture.
+   - Even light. Hard sun or a strong lamp from one side stays in the texture. A face in the shade comes out dark:
+     `--light 2` makes the colours brighter.
 3. **Check the cut-out first** (about 20 seconds):
    ```bash
    uv run photo2avatar prep me.jpg          # -> out/me/prep/preview.jpg, and warnings about the photo
@@ -202,6 +203,10 @@ stands, turns and gestures:
   The photo's hands are kept out of the texture, and arm weights are held to each arm bone, so a hand that
   rested on a skirt does not drag it along. Where an arm touched the body in the photo, the stretched surface
   between them is cut and closed.
+- Arms against the body, a hand on the skirt, crossed legs: there the generated shape is one surface, and cutting it
+  apart leaves holes and guesses. Such a photo keeps its pose: the statue stays whole, exactly as photographed,
+  and the face, head and trunk move. `--pose free` cuts the limbs loose anyway, for the motions (experimental: seams
+  can tear), and `--pose keep` keeps the pose of any full-body photo.
 - Generated feet are flat flippers or sock-like stumps, so when the photo shows shoes they are cut below the
   ankle and replaced by a template sneaker (MPFB's `shoes05`, CC0, without its sock) on the foot bones,
   tinted to the photo's shoe colour and standing where the statue's feet stood. Bare or hidden feet keep the
@@ -210,6 +215,16 @@ stands, turns and gestures:
 Weak spots: where a hand or arm touched the clothes in the photo the texture can keep faint marks, prints and
 logos are not continued on the back (stripes are), boots become low shoes, and skirts and long loose hair move
 with the legs and the head rather than on their own.
+
+### The face
+
+The image-to-3D model draws a whole body at once, so the face gets few of its points and comes out as somebody
+else's. The statue's face is therefore moved into the photo's proportions (478 landmarks, with their relief) before
+it is painted, the skin beside the face runs on from the face's own colours, and a crown that sunglasses or
+a hairband pressed flat is filled out to a skull that fits the face. Light from one side is evened out first, or
+half of the face would stay in shadow whichever way the avatar turns. Generated faces are also flat: most of the
+relief from the nose to the jaw follows a well-formed head, and the head is as wide as its silhouette in the photo.
+From one front view the profile is a likely one, not a measured one.
 
 ## Viewer
 

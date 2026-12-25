@@ -206,9 +206,13 @@ def hand_skin(rgba: np.ndarray, parts: np.ndarray, pose: dict | None) -> np.ndar
     return np.array([0.75, 0.6, 0.52]), False
 
 
-def forearm_albedo(statue: trimesh.Trimesh, joints: dict) -> np.ndarray | None:
+SAME_SKIN = 28           # Lab distance from the photo's skin up to which a forearm's texel is skin
+
+
+def forearm_albedo(statue: trimesh.Trimesh, joints: dict, like: np.ndarray | None = None) -> np.ndarray | None:
     """Median of the statue's own texture around the forearms' lower halves: the hands then match the arms
-    they join, whatever the photo-to-texture step did to the colour."""
+    they join, whatever the photo-to-texture step did to the colour. `like`: the photo's skin as albedo; a red
+    dress beside the arm passes every rule for skin but this one."""
     vis = statue.visual
     img = getattr(getattr(vis, "material", None), "baseColorTexture", None)
     if img is None or getattr(vis, "uv", None) is None:
@@ -234,6 +238,13 @@ def forearm_albedo(statue: trimesh.Trimesh, joints: dict) -> np.ndarray | None:
     skin = (px[:, 0] >= px[:, 1]) & (px[:, 1] >= px[:, 2]) & ((mx - mn) / np.maximum(mx, 1e-6) > SKIN_MIN_SAT)
     if skin.sum() >= 0.2 * len(px) and skin.sum() >= 30:
         px = px[skin]
+    if like is not None:
+        from ..post.hidden import to_lab
+
+        close = np.linalg.norm(to_lab(px) - to_lab(np.asarray(like)[None]), axis=1) < SAME_SKIN
+        if close.sum() < 30:
+            return None
+        px = px[close]
     return np.median(px, 0)
 
 
@@ -381,8 +392,11 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
             w[on_ear] = 1                                       # its folds face every way
             ok = (V[:, 1] < ear[1]) | on_ear
         else:
+            # hair hangs over the ear: the skin ends softly in front of it, or a wedge of cheek lies on the hair
             ok = V[:, 1] < brow
             on_ear = np.zeros(len(V), bool)
+            w[mine] *= (smoothstep(0.0, 0.015, brow - V[:, 1])
+                        * smoothstep(ear[2] - 0.018, ear[2] - 0.004, V[:, 2]))[mine]
         w[mine & ~(ok & (V[:, 2] > ear[2] - np.where(on_ear, 0.062, 0.035)))] = 0
     w *= (V[:, 1] > lm[CHIN, 1] - 0.05) & ~seen
     if not (w > 0).any():
@@ -395,6 +409,10 @@ def bare_skin(statue: trimesh.Trimesh, f, tpl, reg: dict, prep_dir: Path, post: 
     # hair colour often ends between two points, a little into the skin next door: a thin line was left
     # there. Two rings of points that look like skin are taken in (a texture seam doubles its points).
     like = np.abs(np.log((col + 0.02) / (tone + 0.02))).max(1) < 0.3
+    # the skin right beside a spot, hidden or not, says best what colour it has: no patch with an edge of its own
+    good = ref | ((np.abs(np.log((col + 0.02) / (tone + 0.02))).max(1) < 0.12) & (w > 0))
+    _, j = cKDTree(V[good]).query(V, k=min(40, int(good.sum())))
+    tone = col[good][j].mean(1)
     _, at = np.unique(V.round(6), axis=0, return_inverse=True)
     at = at.ravel()
     e = at[statue.edges_unique]
@@ -436,7 +454,9 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     # full-body photos: limbs on the photo's joints (assemble.py turns them to the A-pose)
     face = json.loads((prep_dir / "face.json").read_text())
     full = post.get("framing") == "full" and bool(face.get("pose"))
+    keep = post.get("pose") == "keep"        # the statue stands as in the photo; only head and trunk move
     apose, joints = {}, {}
+    limbs_npz = statue_dir / "work" / "limbs.npz"
     if full:
         from ..post.align import Projection
         from .body import joints_3d, place_limbs
@@ -446,10 +466,13 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         ankle_h = f.s * float(th[names.index("LeftFoot"), 1] - min(th[:, 1].min(), tt[:, 1].min()))
         joints = joints_3d(statue, face["pose"], Projection(pr["s"], pr["cx"], pr["cy"], pr.get("iou", 0.0)),
                            ankle_height=ankle_h)
+        if limbs_npz.exists():               # depths measured on the limbs that were cut free
+            with np.load(limbs_npz) as npz:
+                joints |= {k.removeprefix("joint/"): npz[k] for k in npz.files if k.startswith("joint/")}
         parents = dict(zip(names, (str(x) for x in tpl.data["bones/parent"]), strict=True))
         limbs = place_limbs(names, parents, f.bone_head, f.bone_tail, th, tt, f.s, joints)
         apose = {n: (tt[names.index(n)] - th[names.index(n)]).tolist() for n in limbs}
-        full = bool(limbs)
+        full = bool(limbs) and not keep
 
     keep_faces = shell_faces(statue, f, tpl, reg, hair)
     body = trimesh.Trimesh(f.verts["body"], tpl.data["body/tris"][reg["keep"][tpl.data["body/tris"]].all(1)],
@@ -457,7 +480,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     shell = dive_shell(statue, keep_faces, body).submesh([np.where(keep_faces)[0]], append=True)
 
     # stand on the skeleton's feet: viewers frame a person of real height
-    lift = np.zeros(3) if full else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
+    lift = np.zeros(3) if full or keep else np.array([0.0, -min(f.bone_head[:, 1].min(), f.bone_tail[:, 1].min()), 0.0])
     for role in f.verts:
         f.verts[role] = f.verts[role] + lift
     f.bone_head, f.bone_tail, f.landmarks = f.bone_head + lift, f.bone_tail + lift, f.landmarks + lift
@@ -471,7 +494,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     from PIL import Image
 
     from ..post.align import FaceWarp, Projection
-    from ..post.texture import PhotoSource
+    from ..post.texture import PhotoSource, face_rim
 
     rgba = np.asarray(Image.open(prep_dir / "person.png").convert("RGBA"), np.float32) / 255
     pr = post["projection"]
@@ -484,7 +507,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     save_png(head_texture(X, T, tpl.head_uv, lifted, f.mouth, eyes=f.lid,
                           eye_ring=reg["eye_ring"] & (f.lid < 0.05),
                           side=tpl.data["body/verts"][:, 0].astype(float), size=tex,
-                          photo=PhotoSource.load(prep_dir), photo_map=photo_map, alpha=rgba[..., 3]),
+                          photo=PhotoSource.load(prep_dir), photo_map=photo_map,
+                          alpha=rgba[..., 3] * face_rim(np.asarray(Image.open(prep_dir / "parts.png")))),
              work / "head.png")
 
     eye_dir = tpl.mpfb_data / "eyes" / "materials"
@@ -520,9 +544,13 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
     if full:
         hands = {"texture": str(work / "hands.png"),
                  "bare": bool(hand_skin(rgba, np.asarray(Image.open(prep_dir / "parts.png")), face.get("pose"))[1])}
+        from ..post.texture import skin_chroma, to_albedo
+
+        seen = hand_skin(rgba, np.asarray(Image.open(prep_dir / "parts.png")), face.get("pose"))[0]
+        skin_albedo = to_albedo(seen, skin_chroma(seen))
         hands["skin_rgb"] = hand_texture(rgba, np.asarray(Image.open(prep_dir / "parts.png")),
                                          tpl.mpfb_data / "skins" / HAND_SKIN, work / "hands.png",
-                                         pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints),
+                                         pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints, skin_albedo),
                                          hand_uv=template_hand_uv(tpl), wrist=template_wrist(tpl))
     shoes = None
     shoe_rgb = shoe_colour(rgba, np.asarray(Image.open(prep_dir / "parts.png"))) if full else None
@@ -531,7 +559,8 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         shoes = build_shoes(asset, tpl.data["body/verts"].astype(float), names,
                             tpl.data["bones/head"].astype(float), shoe_rgb, work)
     params = {
-        "full": full, "apose": apose, "hands": hands, "shoes": shoes,
+        "full": full, "standing": keep, "apose": apose, "hands": hands, "shoes": shoes,
+        "limbs": str(limbs_npz) if full and limbs_npz.exists() else None,
         "hair": str(work / "hair.npy"),
         "fit": str(work / "fit.npz"), "keep": str(work / "keep.npy"), "head_texture": str(work / "head.png"),
         "eye_texture": str(eye_path), "inner": toned, "shell": str(work / "shell.glb"),
@@ -539,14 +568,16 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
         "weights": {"neck": f.bone_head[names.index("Neck")].tolist(),
                     "chin_y": float(f.landmarks[CHIN, 1]),
                     "spine2_y": float(f.bone_head[names.index("Spine2"), 1]),
-                    "r0": 0.07 * f.s, "r1": 0.12 * f.s},
+                    "r0": 0.07 * f.s, "r1": 0.12 * f.s,
+                    "trunk": [[n, float(f.bone_head[names.index(n), 1])] for n in ("Hips", "Spine", "Spine1", "Spine2")]
+                    if keep else None},
     }
     (work / "params.json").write_text(json.dumps(params, indent=1))
     blender.run("assemble.py", work / "params.json", blend=tpl.blend)
     info = {"seconds": round(time.time() - t0, 1), "scale": round(f.s, 4), "fit": f.stats, "eye_texture": eye,
             "iris_rgb": None if iris is None else [round(float(c), 3) for c in iris],
             "shell_faces": int(keep_faces.sum()), "statue_faces": len(statue.faces),
-            "lift_m": round(float(lift[1]), 4), "body": "full" if full else "bust",
+            "lift_m": round(float(lift[1]), 4), "body": "full" if full else "standing" if keep else "bust",
             "shoes": None if shoes is None else shoes["colour"],
             "hips_y": round(float(f.bone_head[names.index("Hips"), 1]), 4),
             "joints": {k: [round(float(x), 4) for x in v] for k, v in joints.items()}}

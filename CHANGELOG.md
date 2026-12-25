@@ -10,6 +10,10 @@ First usable version.
   fitted to the shape (52 ARKit + 15 Oculus visemes, eyes, teeth, tongue, lashes), Mixamo skeleton with eye
   bones, GLB compressed to ~3 MB.
 - Full bodies from head-to-toe photos: joints from the photo, hands with fingers, shoes.
+- The face takes the photo's own proportions; the skin beside it and a crown flattened by sunglasses are filled to match.
+- Side light is evened out on the face, faces get a real head's relief, and the head follows the photo's silhouette.
+- `--pose auto|keep|free`: a full body whose arms or legs touch something keeps the photo's pose, or is cut free on
+  request. `--light` for photos taken in the shade.
 - Our own skeleton and skin weights, ten motions inside the GLB, and our own web player (`photo2avatar/player`) with
   Turkish and English lip sync, blinks, gaze and moods.
 - `--where hf`: shape from the TripoSG, TRELLIS or Hunyuan3D-2.1 Hugging Face Space, oriented automatically

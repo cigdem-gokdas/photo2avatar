@@ -12,6 +12,7 @@ from ..post.texture import bilinear, skin_chroma, smoothstep, to_albedo
 
 MOUTH_RGB = np.array([0.16, 0.06, 0.06])   # inner lips and mouth: lit by a player, 0.32 read as lipstick
 RAY_OFFSET_M = 0.004
+MARGIN_PX = 6                # texels outside a UV island that repeat its edge
 PHOTO_FACING = (0.3, 0.6)    # n·view: photo colour starts / is full (the rest from the statue's texture)
 
 
@@ -65,6 +66,14 @@ def paint_skin(statue: trimesh.Trimesh, weight: np.ndarray, ref: np.ndarray, tol
     a = (w * smoothstep(*tol, off))[:, None]
     img = img.copy()
     img[iy, ix] = c * (1 - a) + r * a
+    # the texels just outside an island still held the old colour: a dark dashed line along its seam
+    done = np.zeros((size, size), bool)
+    done[iy, ix] = a[:, 0] > 0
+    if done.any():
+        free = rasterize(np.asarray(statue.visual.uv)[F], size)[0] < 0
+        far, (ny, nx) = ndimage.distance_transform_edt(free, return_indices=True)
+        edge = free & (far <= MARGIN_PX) & done[ny, nx]
+        img[edge] = img[ny[edge], nx[edge]]
     out = Image.fromarray((img.clip(0, 1) * 255 + 0.5).astype(np.uint8))
     statue.visual.material.baseColorTexture = out
 

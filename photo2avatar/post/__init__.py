@@ -18,8 +18,10 @@ import trimesh
 from PIL import Image
 
 from .. import blender
-from .align import FaceWarp, fit_projection, landmarks_3d
+from ..blender.limbs import Limbs
+from .align import FaceWarp, fit_projection, landmarks_3d, match_outline, reshape_face
 from .clean import clean
+from .light import face_gain, relit
 from .texture import make_texture, mask_hands, save_png
 
 BROWS = [105, 334, 66, 296]          # MediaPipe face mesh: upper brow points
@@ -29,7 +31,9 @@ HEAD_WIDTH = 1.15                    # the back of the skull is a little wider t
 
 
 def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, faces: int = 60000,
-                tex: int = 2048, render: bool = True) -> dict:
+                tex: int = 2048, render: bool = True, pose: str = "auto") -> dict:
+    """`pose` for full bodies: "keep" leaves arms and legs as they are in the photo; "free" makes them movable and
+    cuts them loose where they touch; "auto" is "free" unless something touches."""
     t0 = time.time()
     prep, out = Path(prep_dir), Path(out_dir)
     work = out / "work"
@@ -38,6 +42,9 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     rgba = np.asarray(Image.open(prep / "person.png").convert("RGBA"), np.float32) / 255
     parts = np.asarray(Image.open(prep / "parts.png"))
     face_meta = json.loads((prep / "face.json").read_text())
+    gain = face_gain(rgba, parts, np.array(face_meta["landmarks"], float))
+    if gain is not None:
+        rgba = np.dstack([relit(rgba[..., :3], gain), rgba[..., 3]])
     lm_px = np.array(face_meta["landmarks"])[:, :2]
     full = face_meta.get("framing") == "full"
 
@@ -45,6 +52,30 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     lm_raw = landmarks_3d(raw, lm_px, proj)
     c = clean(raw, lm_raw, cut_frac=0.0 if full else 0.015)
     proj = proj.after(c.k, c.t)
+    warnings, limbs, crown = [], None, 0.0
+    (work / "limbs.npz").unlink(missing_ok=True)
+    keep = full and pose == "keep"
+    skirt, tubes = None, None
+    if full and face_meta.get("pose"):       # arms on the body, crossed legs
+        from ..rig.body import joints_3d
+        from .split import hem_height, split_limbs
+
+        J = joints_3d(c.mesh, face_meta["pose"], proj)
+        hem = hem_height(parts, proj, J)
+        limbs = split_limbs(c.mesh, J, hem)
+        touching = bool(limbs.arms or limbs.legs is not None or limbs.warnings)
+        keep = keep or (touching and pose == "auto")
+        if keep:                             # a whole statue looks better than limbs that were guessed apart
+            if limbs.arms:                   # where the arms are still tells skin from cloth
+                limbs.save(work / "tubes.npz")
+                tubes = Limbs.load(work / "tubes.npz")
+            limbs, skirt = None, None if hem is None else (hem, J)
+        else:                                # cut free before anything is painted
+            warnings += limbs.warnings
+            c.mesh = limbs.mesh
+        if touching and not keep:
+            limbs.save(work / "limbs.npz")
+            tubes = Limbs.load(work / "limbs.npz")
     c.mesh.export(work / "clean.glb")
 
     # the geometry's own facial landmarks: clay render through the same projection + MediaPipe
@@ -63,13 +94,23 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     if geo is not None and z != 1.0:
         geo.landmarks[:, :2] = (geo.landmarks[:, :2] - size / 2) / z + np.array([u0, v0])
         geo.landmarks[:, 2] /= z
-    warnings = []
     if geo is None:
         warnings.append("no face found on the mesh render: texture not corrected, landmarks from the photo")
         photo_map, lm = proj, lm_raw * c.k + c.t
     else:
-        photo_map = FaceWarp(proj, geo.landmarks[:, :2], lm_px)
-        lm = landmarks_3d(c.mesh, geo.landmarks[:, :2], proj)
+        from ..rig.template import ensure_template
+        from .crown import round_crown
+
+        tpl = ensure_template()
+        warp = FaceWarp(proj, geo.landmarks[:, :2], lm_px)
+        F = np.asarray(c.mesh.faces)
+        V = reshape_face(c.mesh.vertices, warp, landmarks_3d(c.mesh, geo.landmarks[:, :2], proj),
+                         np.array(face_meta["landmarks"], float), tpl.landmarks(), F)
+        V = match_outline(V, F, proj, rgba[..., 3] / np.iinfo(np.uint8).max, lm_px)
+        c.mesh = trimesh.Trimesh(V, F, process=False)
+        c.mesh, crown = round_crown(c.mesh, landmarks_3d(c.mesh, lm_px, proj), tpl)
+        c.mesh.export(work / "clean.glb")
+        photo_map, lm = proj, landmarks_3d(c.mesh, lm_px, proj)      # the statue's face is the photo's now
 
     blender.run("uv_bake.py", work / "clean.glb", work, "--faces", str(faces), "--tex", str(tex))
     low = trimesh.load(work / "uv.glb", force="mesh", process=False)
@@ -79,11 +120,12 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         ears = lm[[EAR_L, EAR_R]]
         back_of_head = (float(lm[MOUTH_TOP, 1]), float(ears[:, 2].min()), float(ears[:, 0].mean()),
                         float(abs(ears[0, 0] - ears[1, 0])) * 0.5 * HEAD_WIDTH)
-    tex_rgba = mask_hands(rgba, face_meta["pose"]) if full and face_meta.get("pose") else rgba
+    tex_rgba = mask_hands(rgba, face_meta["pose"]) if full and not keep and face_meta.get("pose") else rgba
     albedo, stats = make_texture(low, np.load(work / "texpos.npy"), np.load(work / "texnrm.npy"),
                                  tex_rgba, photo_map, parts=parts, hair_above_y=brow_y,
                                  back_of_head=back_of_head, solid=rgba[..., 3] > 0.5,
-                                 pose=face_meta.get("pose") if full else None)
+                                 pose=face_meta.get("pose") if full else None, own_hands=keep,
+                                 limbs=tubes, skirt=skirt)
     save_png(albedo, out / "albedo.png")
     low.visual = trimesh.visual.TextureVisuals(
         uv=low.visual.uv,
@@ -94,11 +136,14 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
 
     info = {
         "faces": len(low.faces), "vertices": len(low.vertices), "texture": tex, "framing": "full" if full else "bust",
+        "pose": ("keep" if keep else "free") if full else None,
         "height_m": round(float(low.bounds[1, 1] - low.bounds[0, 1]), 3), "scale": c.k,
         "translation": c.t.tolist(), "removed_components": c.removed_components,
         "projection": proj.to_dict(), **stats, "warnings": warnings,
-        "face_shift_px": None if geo is None else {"median": round(float(np.median(photo_map.shift)), 1),
-                                                   "max": round(float(photo_map.shift.max()), 1)},
+        "crown_filled_m": round(crown, 4),
+        "split": [] if limbs is None else [*limbs.arms, *(["legs"] if limbs.legs is not None else [])],
+        "face_shift_px": None if geo is None else {"median": round(float(np.median(warp.shift)), 1),
+                                                   "max": round(float(warp.shift.max()), 1)},
         "landmarks": [None if not np.isfinite(p).all() else [round(float(x), 5) for x in p] for p in lm],
     }
     if render:

@@ -153,7 +153,7 @@ def install(update: bool = False) -> str:
 
 @mcp.tool()
 def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backend: str = "triposg",
-                 seed: int = 42) -> list:
+                 seed: int = 42, pose: str = "auto", light: float = 1.0) -> list:
     """Turn one photo of a person into a rigged, talking avatar.glb: Mixamo skeleton with eye bones, 52 ARKit
     and 15 viseme blendshapes, ~3 MB, with its own motions. ~3 minutes on an 8 GB NVIDIA GPU.
 
@@ -163,12 +163,16 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
         uploads the photo to a third party. Use "hf" only when the user has agreed to that.
     backend: "triposg"; with where="hf" also "trellis" or "hunyuan" (Hunyuan3D's license does not cover the
         EU, the UK or South Korea).
+    pose: full bodies: "auto" keeps the photo's pose when an arm or a leg touches something, "keep" always,
+        "free" makes the limbs movable even then (seams can tear).
+    light: brighter colours for a photo taken in the shade, e.g. 2.
     Returns the log, the output paths and a preview (front, three-quarter, side, back)."""
     img = Path(image_path).expanduser().resolve()
     if not img.is_file():
         return [f"no such file: {img}"]
     out = Path(out_dir).expanduser().resolve() if out_dir else img.parent / "out" / img.stem
-    args = ["build", str(img), "-o", str(out), "--where", where, "--backend", backend, "--seed", str(seed)]
+    args = ["build", str(img), "-o", str(out), "--where", where, "--backend", backend, "--seed", str(seed),
+            "--pose", pose, "--light", str(light)]
     try:
         code, log = run(args, img.parent, 3600, extra="triposg" if where == "local" else "hf")
     except (RuntimeError, subprocess.TimeoutExpired) as e:

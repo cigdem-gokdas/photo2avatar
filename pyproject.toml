@@ -13,6 +13,7 @@ authors = [{ name = "Çiğdem Gökdaş" }]
 requires-python = ">=3.10"
 dependencies = [
     "embreex>=2.17 ; platform_machine == 'x86_64'",
+    "manifold3d>=3.0",
     "mapbox-earcut>=1.0",
     "mediapipe>=0.10.14",
     "numpy>=2.2.6",

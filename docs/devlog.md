@@ -447,3 +447,28 @@ code for them was written new, from what an avatar has to do, not from that proj
   showed only when an OK ring that measured closed was open in the picture.
 - **Gestures**. Fingers curl square to their own direction: bent about the knuckle line, which is slanted, the index
   finger of a fist stuck out. The angles of a fist are searched per hand, so that the tips rest on the palm.
+
+## Likeness, and photos where limbs touch
+
+- **Whose face?** In a full-body photo the shape model gives the face some hundred points, and it came out narrower,
+  with a longer nose and a sterner mouth. We had warped the photo onto that face, which hid the misfit in numbers and
+  showed it to everybody else. Now the statue is warped onto the photo instead: x and y by the same landmark
+  warp, depth by MediaPipe's relief fitted to the statue's own.
+- **A mask**. Hidden skin had one flat tone per limb, so the photo's face ended in a visible rim. The colours of the
+  face now run on round the head (a harmonic fill drawn towards the usual tone). Texels just outside a UV island had
+  kept the old colour after a repaint, which drew dashed dark lines along the seams.
+- **Half a head**. Sunglasses pushed up made a flat top with a peak. The template's skull, placed by the landmarks,
+  says how high a head must be; whatever is lower is pushed out, nothing else is touched.
+- **Touching limbs**. Arms and legs can be cut free with thin sheets along the limb, but what was hidden has to be
+  guessed, and with crossed legs under a skirt the result was worse than none. Keeping the photographed pose is
+  the default there; freeing the limbs is a choice.
+- **The mask came from the light.** A face lit from one side is half in shadow (9 against 20 in linear light, on a real
+  photo), and we painted that shadow on. The light is evened out over face and neck before anything is painted
+  (`post/light.py`), towards the better lit half, leaving eyes, brows and mouth out of the measurement.
+- **Flat faces.** From the tip of the nose to the jaw's corners generated faces have 55-60% of a real head's depth, and
+  MediaPipe's depths, about 73%, are no yardstick either. Two thirds of the relief now come from the template head,
+  one third from the photo's landmarks. A single front view does not show a profile, so this is a likely one.
+- **The silhouette is evidence.** Row by row the head is made as wide as the cut-out in the photo (`match_outline`);
+  the generated skull narrowed above the brows, and hair lay flatter than it does.
+- **A mushroom.** Filling a crown with one centimetre of hair for everybody made cropped hair bulge over the temples:
+  the thickness is now measured round the temples.

@@ -17,6 +17,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skeleton  # noqa: E402  (our own, next to this file)
+from limbs import Limbs  # noqa: E402
+
+LIMBS = Limbs({}, None)     # limbs cut free before painting (main reads them)
 
 TO_BLENDER = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)     # glTF (x, y, z) -> Blender (x, -z, y)
 
@@ -67,7 +70,13 @@ def shell_weights(P, w):
     near = 1 - sstep(w["r0"], w["r1"], r)
     head = np.where(y >= w["chin_y"], 1.0, sstep(w["neck"][1], w["chin_y"], y) * near)
     neck = (1 - head) * sstep(w["spine2_y"], w["neck"][1], y) * near
-    return {"Head": head, "Neck": neck, "Spine2": 1 - head - neck}
+    rest = 1 - head - neck
+    if not w.get("trunk"):
+        return {"Head": head, "Neck": neck, "Spine2": rest}
+    # a statue that keeps its pose: everything from the hips down stands still, the trunk above breathes
+    names, ys = zip(*w["trunk"], strict=True)
+    at = np.interp(y, ys, np.arange(len(ys)))
+    return {"Head": head, "Neck": neck} | {n: rest * np.maximum(1 - np.abs(at - i), 0) for i, n in enumerate(names)}
 
 
 # bones the automatic weights leave out: fingers (the generated hands are mittens: they move with Hand),
@@ -75,7 +84,8 @@ def shell_weights(P, w):
 NO_HEAT = ("Hand", "Eye", "HeadTop_End", "Toe_End")
 
 
-SKIN_GLOSS = (0.62, 0.35)       # roughness, specular
+SKIN_GLOSS = (0.75, 0.18)       # roughness, specular: near the cloth's and hair's, or the seam to them shows
+EYE_GLOSS = (0.2, 0.2)          # a small clear highlight; a broad one laid grey over dark irises
 
 
 def gloss(bsdf, roughness, specular):
@@ -138,7 +148,11 @@ def heat_weights(shell, rig, sides=("Left", "Right")):
     print("HEAT", len(W), "bones,", int(empty.sum()), "vertices filled from neighbours")
     W = {k: w / np.maximum(total, 1e-6) for k, w in W.items()}
     co = np.array([v.co[:] for v in shell.data.vertices])
-    return limit_arms(W, co, rig, sides)
+    W = limit_arms(W, co, rig, [s for s in sides if s not in LIMBS.tubes])
+    if LIMBS.tubes or LIMBS.legs:
+        heads = {x.name: np.array(x.head_local) @ TO_BLENDER for x in rig.data.bones}
+        W = LIMBS.weights(W, co @ TO_BLENDER, heads)
+    return W
 
 
 ARM_BONES = ("Arm", "ForeArm", "Hand")
@@ -241,7 +255,10 @@ def soften_skirt(shell, rig):
     # down from the hips: is there cloth in front of and behind the gap between the legs?
     z0 = float(top[:, 2].mean())
     hem = None
-    for z in np.arange(z0 - 0.2 * thigh, min(s[2] for s in shin), -0.005):
+    low = min(s[2] for s in shin)
+    if LIMBS.legs is not None:               # legs cut from each other are not cloth, however close they stand
+        low = max(low, LIMBS.legs.top)
+    for z in np.arange(z0 - 0.2 * thigh, low, -0.005):
         m = axes(z).mean(0)
         hits = [tree.ray_cast(Vector((m[0], m[1] + s * 0.5, z)), Vector((0, -s, 0)), 1.0)[0] for s in (-1, 1)]
         if hits[0] is None or hits[1] is None or hits[1][1] - hits[0][1] < 0.05:
@@ -418,6 +435,9 @@ def _near_hands(rig, P, scale, sides):
     out = np.zeros(len(P), bool)
     for side in sides:
         a, d, L, r, _ = _hand_capsule(rig, side)
+        if side in LIMBS.tubes:              # the hand's own shape is known: the cloth it lay on stays whole
+            out |= LIMBS.in_hand(side, P @ TO_BLENDER, a @ TO_BLENDER, HAND_CUT_START, (scale - 1.15) * r)
+            continue
         q = P - a
         t = q @ d
         out |= (t > HAND_CUT_START - (scale - 1.15) * r) & (t < L + 0.03 + (scale - 1.15) * r) & (
@@ -989,6 +1009,9 @@ def repose(rig, meshes, targets):
 def main():
     p = json.load(open(sys.argv[sys.argv.index("--") + 1]))
     f = np.load(p["fit"])
+    global LIMBS
+    if p.get("limbs"):
+        LIMBS = Limbs.load(p["limbs"])
     rig = bpy.data.objects["Armature"]
     parts = ("body", "eyes", "lashes", "teeth", "tongue")
     for o in [o for o in bpy.data.objects if o.type == "MESH" and o.name not in parts]:
@@ -1044,6 +1067,8 @@ def main():
     for node in eyes.active_material.node_tree.nodes:
         if node.type == "TEX_IMAGE":
             node.image = image(p["eye_texture"])
+        elif node.type == "BSDF_PRINCIPLED":
+            gloss(node, *EYE_GLOSS)
     for role, tex in (p.get("inner") or {}).items():
         for node in objs[role].active_material.node_tree.nodes:
             if node.type == "TEX_IMAGE":
@@ -1143,7 +1168,7 @@ def main():
     # the avatar is a bust, but many players stand the lowest skinned point on the floor:
     # two sub-millimetre triangles on the toes keep that point at the feet (full bodies have real feet)
     verts, faces = [], []
-    if full:
+    if full or p.get("standing"):
         return export(p)
     for k, bone in enumerate(("LeftToeBase", "RightToeBase")):
         h = rig.data.bones[bone].head_local

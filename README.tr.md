@@ -46,7 +46,8 @@ GPU yok mu? `--where hf` ya da Colab kullanın.
      göğüs hizasında dik tut; kişi karenin yüksekliğinin çoğunu doldursun. Yüzdeki ayrıntı, yüzün kaç piksel
      olduğuna bağlıdır (`prep` 120 pikselin altında uyarır).
    - Büst: baş ve omuzlar, yüz en az 300 piksel genişlikte.
-   - Işık dengeli olsun: yandan vuran sert güneş ya da lamba dokuda kalır.
+   - Işık dengeli olsun: yandan vuran sert güneş ya da lamba dokuda kalır. Gölgede kalan yüz koyu çıkar;
+     `--light 2` renkleri aydınlatır.
 3. **Önce kesimi denetle** (yaklaşık 20 saniye):
    ```bash
    uv run photo2avatar prep ben.jpg         # -> out/ben/prep/preview.jpg ve fotoğrafla ilgili uyarılar
@@ -75,8 +76,10 @@ Baştan ayağa çekilmiş bir fotoğraf (kollar yanlardan biraz açık) ayakta d
 tüm vücut avatarı verir. Eklemler
 MediaPipe Pose ile fotoğraftan, derinlikleri heykelin kesitinden bulunur; heykel Blender'ın ısı ağırlıklarıyla
 iskelete bağlanır, kollar ve bacaklar A-pozuna çevrilip dinlenme pozu yapılır. Üretilen eller kesilip yerine
-şablonun parmaklı elleri takılır, rengi ön kollardan alınır. Fotoğrafta gövdeye ya da eteğe değen kollar
-uyarı verir; avatar yine çıkar ama değdiği yerde dokuda iz kalabilir. Henüz zayıf: etek ve uzun dökümlü saç
+şablonun parmaklı elleri takılır, rengi ön kollardan alınır. Kollar gövdeye, el eteğe
+değiyorsa ya da bacaklar çaprazsa avatar fotoğraftaki duruşunu olduğu gibi korur; yüz, baş ve gövde hareket eder.
+`--pose free` kolları ve bacakları yine de ayırıp hareketlendirir (deneysel, yırtık kalabilir); `--pose keep` duruşu
+her tam boy fotoğrafta korur. Yüz, fotoğraftaki oranlara göre biçimlendirilir. Henüz zayıf: etek ve uzun dökümlü saç
 hareketi. Ayrıntılar İngilizce README'de.
 
 ![Tam boy fotoğraflar ve avatarları](examples/full_body.jpg)

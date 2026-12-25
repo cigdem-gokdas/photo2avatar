@@ -37,6 +37,7 @@ EYE_BLEND_M = 0.012      # the eye blocks fade into the fitted face over this di
 CAVITY_GAP_M = 0.003     # the mouth's lining stays this far behind the skin (or as far as the template's)
 LID_SHARE = 0.15         # ... which hold every vertex a blink moves by this share of the lid's travel
 EYE_HAIR_M = 0.006       # an eye behind a fringe stays this far behind it
+REST_BLINK = 0.45        # the lids rest closed by at most this share of a blink
 EYE_SCALE = (0.88, 1.12) # an eye may be this much smaller or larger than the template's
 HAIR_INSET_M = 0.004     # the face stays this far under hair that hangs over it
 HOLE_INSET_M = 0.006     # the statue keeps a band this wide inside the oval, over the (slightly sunk) template
@@ -256,6 +257,26 @@ def mouth_shift(V0: np.ndarray, X: np.ndarray, reg: dict, R: np.ndarray) -> np.n
     return d.mean(0) + (np.percentile(depth, 10) - depth.mean()) * fwd
 
 
+def rest_lids(f: Fit, tpl: Template, lm: np.ndarray) -> None:
+    """Lids as far down as in the photo: with the template's wide-open eyes everyone stares. What the lids have
+    already moved comes off their blink."""
+    rest = []
+    for key, (top, low, a, b) in (("eyeBlinkRight", (159, 145, 33, 133)), ("eyeBlinkLeft", (386, 374, 263, 362))):
+        def opening(p, at=(top, low, a, b)):
+            return np.linalg.norm(p[at[0]] - p[at[1]]) / np.linalg.norm(p[at[2]] - p[at[3]])
+
+        k = 1 - opening(lm[:, :2]) / opening(f.landmarks)
+        k = float(np.clip(k, 0, REST_BLINK)) if np.isfinite(k) else 0.0
+        rest.append(round(k, 3))
+        for role in ("body", "lashes"):
+            names = list(tpl.data[f"{role}/key_names"]) if f"{role}/key_names" in tpl.data else []
+            if key in names:
+                i = names.index(key)
+                f.verts[role] = f.verts[role] + k * f.keys[role][i]
+                f.keys[role][i] = (1 - k) * f.keys[role][i]
+    f.stats["rest_blink"] = rest
+
+
 def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0, 4.0, 2.0, 1.0, 0.6),
         hair_at=None) -> Fit:
     """`hair_at(points) -> bool`: statue points the photo shows as hair. The face is not fitted to them (a
@@ -388,6 +409,7 @@ def fit(tpl: Template, statue: trimesh.Trimesh, lm: np.ndarray, iterations=(8.0,
     for role in ("eyes", "lashes"):
         x = tpl.data[f"{role}/verts"][:, 0]
         f.keys[role] *= np.where(x < 0, blocks[0]["k"], blocks[1]["k"])[None, :, None]
+    rest_lids(f, tpl, lm)
     f.stats["eye_scale"] = [round(bl["k"], 3) for bl in blocks]
     heads, tails = tpl.data["bones/head"].astype(float), tpl.data["bones/tail"].astype(float)
     # positions follow the fit, directions stay the template's (upright): players may set

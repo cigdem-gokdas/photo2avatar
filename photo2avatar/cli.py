@@ -73,7 +73,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     out = Path(args.out) if args.out else default_out(args.image)
     print(f"[1/6] preparing {args.image}")
     try:
-        r = prepare(args.image, out / "prep")
+        r = prepare(args.image, out / "prep", light=args.light)
     except UnidentifiedImageError:
         print(f"photo2avatar build: {args.image} is not an image file", file=sys.stderr)
         return 1
@@ -114,7 +114,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     from .post import postprocess
 
     try:
-        info = postprocess(g.mesh, out / "prep", out / "statue", faces=args.faces, tex=args.texture, render=False)
+        info = postprocess(g.mesh, out / "prep", out / "statue", faces=args.faces, tex=args.texture, render=False,
+                           pose=args.pose)
     except (BlenderError, *CAUGHT) as e:
         print(f"photo2avatar build: {e}", file=sys.stderr)
         return 1
@@ -134,6 +135,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     fit = rig["fit"]
     print(f"  landmarks {fit['landmark_mm']} mm from the statue's, face surface within "
           f"{fit['face_surface_mm']['p95']} mm (95%), eyes: {rig['eye_texture']}")
+    if rig.get("body") == "standing":
+        print("  full body in the photo's pose: face, head and trunk move (--pose free also moves arms and legs)")
     if rig.get("body") == "full":
         print(f"  full body: {len(rig.get('joints', {}))} joints from the photo, arms and legs re-posed to the A-pose")
     print("[5/6] compressing (meshopt + WebP)")
@@ -207,6 +210,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--steps", type=int, default=50, help="diffusion steps (default: 50)")
     b.add_argument("--faces", type=int, default=60000, help="triangles in the final mesh (default: 60000)")
     b.add_argument("--texture", type=int, default=2048, help="texture size in pixels (default: 2048)")
+    b.add_argument("--light", type=float, default=1.0,
+                   help="make the colours this much brighter, for a photo taken in the shade (e.g. 2; default: 1)")
+    b.add_argument("--pose", choices=["auto", "keep", "free"], default="auto",
+                   help="full bodies: keep the photo's pose (head and face move), or free the arms and legs for "
+                        "motions such as a wave; auto (default) keeps the pose when an arm or a leg touches something")
     b.set_defaults(func=cmd_build)
 
     pr = sub.add_parser("prep", help="photo -> cut-out, eye-levelled square crop + face landmarks")

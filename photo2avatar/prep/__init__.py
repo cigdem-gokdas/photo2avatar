@@ -72,7 +72,31 @@ def _warp(arr_img: Image.Image, M: np.ndarray, size: int, resample) -> Image.Ima
     return arr_img.transform((size, size), Image.AFFINE, geometry.pil_coeffs(M), resample=resample)
 
 
-def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) -> PrepResult:
+DARK_FACE = 0.35             # linear brightness of the face's skin under which a photo may be a dark one
+
+
+def relight(img: Image.Image, light: float) -> Image.Image:
+    """A photo taken in the shade, `light` times brighter: dark tones by the full factor, white stays white, hues
+    keep."""
+    if light == 1:
+        return img
+    a = np.asarray(img.convert("RGB"), np.float32) / 255
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+    lin *= (light / (1 + (light - 1) * lin.max(-1, keepdims=True)))
+    a = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.maximum(lin, 1e-6) ** (1 / 2.4) - 0.055)
+    return Image.fromarray((a.clip(0, 1) * 255 + 0.5).astype(np.uint8))
+
+
+def face_light(img: Image.Image, landmarks: np.ndarray) -> float:
+    """Linear brightness of the skin on forehead, cheeks and nose."""
+    at = landmarks[[205, 425, 50, 280, 151, 9, 195], :2].round().astype(int)
+    a = np.asarray(img.convert("RGB"), np.float32) / 255
+    a = a[at[:, 1].clip(0, img.height - 1), at[:, 0].clip(0, img.width - 1)]
+    return float(np.median(((a + 0.055) / 1.055) ** 2.4 @ [0.2126, 0.7152, 0.0722]))
+
+
+def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, light: float = 1.0) -> PrepResult:
+    """`light`: how much brighter than the photo the avatar's colours are (see relight)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     img = load_image(image)
@@ -89,6 +113,8 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
         warnings.append(f"{face.n_faces} faces found; using the largest")
     if face.width < MIN_FACE_PX:
         warnings.append(f"face is small ({face.width:.0f} px wide); a closer or sharper photo gives better detail")
+    if light == 1 and face_light(img, face.landmarks) < DARK_FACE:
+        warnings.append("the face is rather dark in the photo; if it was taken in the shade, --light 2 brightens it")
     yaw, pitch, _ = geometry.angles_from_matrix(face.pose)
     if abs(yaw) > MAX_YAW or abs(pitch) > MAX_PITCH:
         warnings.append(f"head is turned (yaw {yaw:.0f}°, pitch {pitch:.0f}°); a frontal photo works best")
@@ -116,7 +142,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     bbox = (*p.min(0), *p.max(0))
     M = geometry.crop_matrix(*geometry.square_crop(bbox, FILL), out_size) @ R
 
-    rgb = _warp(img, M, out_size, Image.BICUBIC)
+    rgb = _warp(relight(img, light), M, out_size, Image.BICUBIC)
     a = _warp(Image.fromarray(m.alpha, "F"), M, out_size, Image.BILINEAR)
     a8 = Image.fromarray((np.asarray(a).clip(0, 1) * 255 + 0.5).astype(np.uint8), "L")
     person = rgb.copy()
@@ -133,7 +159,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     framing = "full" if (bbox[3] - bbox[1]) > FULL_BODY_FACES * face_h else "bust"
 
     source = load_image(image, max_side=SOURCE_SIDE) if max(img.size) >= MAX_INPUT_SIDE else img
-    source.save(out / "source.jpg", quality=95)
+    relight(source, light).save(out / "source.jpg", quality=95)
 
     lm = face.landmarks.copy()
     k = math.sqrt(abs(np.linalg.det(M[:2, :2])))
@@ -151,7 +177,7 @@ def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE) ->
     res = PrepResult(str(out), math.degrees(roll), yaw, pitch, face.width, m.removed_fraction, warnings)
     meta = {
         "source": str(Path(image).name), "source_size": list(img.size), "size": out_size,
-        "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, "framing": framing,
+        "transform": M.tolist(), "landmarks": lm.round(2).tolist(), "parts": PARTS, "framing": framing, "light": light,
         "source_scale": source.width / img.width, "pose": pose, **asdict(res),
     }
     meta.pop("out_dir")

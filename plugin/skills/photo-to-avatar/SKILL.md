@@ -51,5 +51,7 @@ the EU, the UK or South Korea: say so before using it.
 - Output: `out/<photo name>/avatar.glb` next to the photo; `avatar/views.png` is the preview,
   `statue/` the textured mesh before rigging.
 - Lighting in the photo ends up in the texture; even, soft light gives the best skin.
-- A head-to-toe photo gives a full body with moving arms, hands and legs. In a bust the arms are part of the
+- A head-to-toe photo gives a full body with moving arms, hands and legs. Where an arm or a leg touches something,
+  the photo's pose is kept and only face, head and trunk move; `pose="free"` moves the limbs, at the risk of tears.
+  A face in the shade: `light=2`. In a bust the arms are part of the
   clothes and do not move; the face, eyes, jaw, head and neck do.
