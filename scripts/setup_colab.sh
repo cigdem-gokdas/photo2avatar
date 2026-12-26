@@ -81,7 +81,7 @@ find_mpfb() { find "$EXT" -mindepth 3 -maxdepth 3 -path '*/mpfb/__init__.py' 2>/
 if [ -n "$(find_mpfb)" ]; then
   echo "already installed"
 else
-  blender -b --online-mode --command extension install --enable mpfb
+  blender -b --online-mode --command extension install --sync --enable mpfb
 fi
 MPFB_INIT="$(find_mpfb)"
 [ -n "$MPFB_INIT" ] || { echo "MPFB extension not found under $EXT" >&2; exit 1; }

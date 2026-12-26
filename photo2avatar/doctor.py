@@ -228,7 +228,7 @@ def check_blender(runner: Runner = run) -> tuple[Check, tuple[int, ...] | None]:
 
 
 def check_mpfb(blender_version: tuple[int, ...] | None) -> Check:
-    install = ("Install it with `blender -b --online-mode --command extension install --enable mpfb`, "
+    install = ("Install it with `blender -b --online-mode --command extension install --sync --enable mpfb`, "
                "then unzip these CC0 asset packs into MPFB's user data folder: ")
     if blender_version is None:
         return Check("MPFB + assets", FAIL, "cannot check without Blender")
