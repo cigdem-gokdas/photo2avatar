@@ -32,12 +32,16 @@ SLIM = (0.4, 0.4)            # share of thin locks, and how wide they are beside
 RINGS, SIDES = (8, 14), 5    # points along a short and a long lock, and across: a ribbon, edges on the hair below
 DEEP = 0.028                 # m of hair over the skull from which on locks have their full size
 TILE = (32, 64)              # texels of one lock, across and along
+EDGE = 2.0                   # texels of a tile's border left out
 PALETTE = 64                 # texels along each side of the volume's colours
 STREAK = 0.13                # how much strands differ in brightness
 WAVE = 0.004                 # m a lock swings to the sides ...
 LIP = 0.03                   # m the volume's border folds inwards: one looked into the hollow beside the neck
 PERIOD = 0.13                # ... over this length
 HUG = 0.025                  # m from its border on which short hair closes in on the head
+FRONT = 0.002                # m the hair's border lies off the forehead
+HAIR = 0.0004                # m, a painted hair at the hairline
+ROOTS = 0.0025               # m between the fine locks that start at the hairline
 HANG = 0.02                  # m the ends hang on past the volume
 
 
@@ -159,9 +163,9 @@ def volume(V: np.ndarray, F: np.ndarray, colour: np.ndarray, share: np.ndarray) 
     return m
 
 
-def hug(m: trimesh.Trimesh, skull: np.ndarray, low: float, back: float) -> None:
-    """Lay the border of short hair on the head, above `low` and in front of z = `back`: beside the temples one looked
-    into the hollow under it."""
+def hug(m: trimesh.Trimesh, skull: np.ndarray, low: float, back: float, gap: float) -> None:
+    """Lay the border of the hair on the head, `gap` off it, above `low` and in front of z = `back`: beside the temples
+    one looked into the hollow under it, and over the forehead it stood off like a cap."""
     X, F = np.asarray(m.vertices), np.asarray(m.faces)
     rim = np.unique(m.metadata["border"])
     if not len(rim):
@@ -169,7 +173,7 @@ def hug(m: trimesh.Trimesh, skull: np.ndarray, low: float, back: float) -> None:
     d, j = cKDTree(skull).query(X)
     w = (1 - sstep(0.0, HUG, cKDTree(X[rim]).query(X)[0])) * sstep(low, low + 0.01, X[:, 1]) \
         * sstep(back, back + 0.02, X[:, 2])
-    pull = (skull[j] - X) * (w * np.maximum(d - UNDER, 0) / np.maximum(d, 1e-9))[:, None]
+    pull = (skull[j] - X) * (w * np.maximum(d - gap, 0) / np.maximum(d, 1e-9))[:, None]
     mean = averager(len(X), F)
     for _ in range(6):
         pull = mean @ pull
@@ -191,7 +195,8 @@ def flow(m: trimesh.Trimesh, crown: np.ndarray, front: float, line: float, long:
     rim = m.metadata["rim"] & (X[:, 1] > line - 0.02) & (X[:, 2] > crown[2])
     if rim.any():
         far, j = cKDTree(X[rim]).query(X)
-        near = (1 - sstep(0.01, 0.06, far))[:, None]
+        # long hair turns aside well before the forehead: locks that ran into its border ended there, too short to keep
+        near = (1 - sstep(*((0.04, 0.10) if long else (0.01, 0.06)), far))[:, None]
         aside = np.sign(X[:, 0] - crown[0])[:, None] * [1.0, 0.0, 0.0] + [0.0, -0.35, -0.5]
         d = d * (1 - near) + near * aside
     A = averager(len(X), np.asarray(m.faces))
@@ -248,10 +253,26 @@ def comb(m: trimesh.Trimesh, crown: np.ndarray, front: float, line: float, long:
     p, up = P[pick].copy(), Pn[pick].copy()
     L = rng.uniform(*length, n)
     slim = rng.random(n) < SLIM[0]                    # thin locks on top break up the wide ones
+    # hair grows out of the forehead: fine locks start at its border, go back and then turn with the others
+    X = np.asarray(m.vertices)
+    e = m.metadata["border"]
+    e = e[(X[e][:, :, 1].min(1) > line - 0.02) & (X[e][:, :, 2].min(1) > crown[2])]
+    root = np.zeros((0, 3))
+    if len(e):
+        wide = np.linalg.norm(X[e[:, 0]] - X[e[:, 1]], axis=1)
+        k = rng.choice(len(e), int(np.clip(wide.sum() / ROOTS, 1, 300)), p=wide / wide.sum())
+        f = rng.random((len(k), 1))
+        root = X[e[k, 0]] * (1 - f) + X[e[k, 1]] * f
+        up = np.r_[up, N[e[k, 0]]]
+        p = np.r_[p, root]
+        L = np.r_[L, rng.uniform(0.6, 1.0, len(k)) * length[0]]
+        slim = np.r_[slim, np.ones(len(k), bool)]
+    born = np.arange(len(p)) >= n
+    n = len(p)
     fine = 4 * rings
     step = (L / fine)[:, None]
     # a lock begins above its seed, so that the parting and the crown are covered as well
-    back = (rng.uniform(0, 0.6, n) * L / rings)[:, None]
+    back = (rng.uniform(0, 1.0, n) * ~born * L / rings)[:, None]
     for _ in range(rings):
         _, _, _, (j, wj) = ground(p, up)
         d = (wj[..., None] * Pd[j]).sum(1)
@@ -263,6 +284,8 @@ def comb(m: trimesh.Trimesh, crown: np.ndarray, front: float, line: float, long:
         _, _, _, (j, wj) = ground(p, up)
         d = (wj[..., None] * Pd[j]).sum(1)
         d /= np.linalg.norm(d, axis=1, keepdims=True) + 1e-9
+        turn = (born * long * (1 - sstep(0.0, 0.03, i * step[:, 0])))[:, None]
+        d = d * (1 - turn) + turn * (np.array([0.0, 0.6, -0.8]) - up * (up @ [0.0, 0.6, -0.8])[:, None])
         q, nn, off, _ = ground(p + step * d, up)
         alive &= off < 0.006
         upto[alive] = i + 1
@@ -295,7 +318,7 @@ def comb(m: trimesh.Trimesh, crown: np.ndarray, front: float, line: float, long:
     side /= np.linalg.norm(side, axis=2, keepdims=True) + 1e-9
     swing = WAVE * size * np.sin(2 * np.pi * (t * L[:, None] / PERIOD + rng.random((n, 1)))) * sstep(0.1, 0.6, t)
     w = rng.uniform(*width, n) * np.where(slim, SLIM[1], 1) * (L / L.max()).clip(0.5, 1) ** 0.5
-    w = w[:, None] * (0.25 + 0.75 * sstep(0, 0.25, t)) \
+    w = w[:, None] * (0.5 + 0.5 * sstep(0, 0.25, t)) \
         * (1 - 0.85 * sstep(0.55, 1.0, t))
     a = np.linspace(-1, 1, SIDES)
     Q = R[:, :, None] + (swing[..., None] + a * w[..., None] / 2)[..., None] * side[:, :, None]
@@ -318,7 +341,8 @@ def comb(m: trimesh.Trimesh, crown: np.ndarray, front: float, line: float, long:
 
 
 def atlas(locks: dict, columns: int, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """(texture, uv in texels from the top left): a tile per lock, its colours along it and streaks across."""
+    """(texture, uv in texels from the top left): a tile per lock, its colours along it and streaks across. A viewer
+    reads a little past a tile's edge, so locks of a like colour lie side by side and the edge itself is not used."""
     rng = np.random.default_rng(seed + 1)
     n, rings = locks["colours"].shape[:2]
     w, h = TILE
@@ -327,14 +351,16 @@ def atlas(locks: dict, columns: int, seed: int = 0) -> tuple[np.ndarray, np.ndar
     t = np.linspace(0, rings - 1, h)
     lo = np.minimum(t.astype(int), rings - 2)
     f = (t - lo)[:, None]
-    for i, c in enumerate(locks["colours"]):
+    tint = np.log((locks["colours"][..., 0] + 0.02) / (locks["colours"][..., 1] + 0.02)).max(1)
+    place = np.argsort(np.argsort(tint, kind="stable"), kind="stable")
+    for i, c in zip(place, locks["colours"], strict=True):
         col = c[lo] * (1 - f) + c[lo + 1] * f
         s = rng.normal(0, 1, (1, w)) + 0.35 * np.repeat(rng.normal(0, 1, (h // 16, w)), 16, 0)
         s = 1 + STREAK * s
         y, x = i // per * h, i % per * w
         img[y:y + h, x:x + w] = col[:, None] * s[..., None]
-    i = locks["lock"]
-    at = np.c_[i % per * w + 0.5 + locks["uv"][:, 0] * (w - 1), i // per * h + 0.5 + locks["uv"][:, 1] * (h - 1)]
+    i = place[locks["lock"]]
+    at = np.c_[i % per * w, i // per * h] + EDGE + locks["uv"] * [w - 2 * EDGE, h - 2 * EDGE]
     return img.clip(0, 1), at
 
 
@@ -379,8 +405,9 @@ def dress(shell: trimesh.Trimesh, share: np.ndarray, L: np.ndarray, drop: np.nda
     crown[2] = min(crown[2], ears + 0.01)
     long = float(np.percentile(X[:, 1], 5)) < L[152, 1] - 0.02
     if not long:
-        hug(m, skull, float(L[[234, 454], 1].mean()) - 0.02, ears - 0.09)
-        X = np.asarray(m.vertices)
+        hug(m, skull, float(L[[234, 454], 1].mean()) - 0.02, ears - 0.09, UNDER)
+    hug(m, skull, float(L[10, 1]) - 0.02, ears, FRONT)
+    X = np.asarray(m.vertices)
     over = X[X[:, 1] > L[10, 1]]
     deep = float(np.median(cKDTree(skull).query(over)[0])) if len(over) else DEEP
     locks = comb(m, crown, float(L[10, 2]), float(L[10, 1]), long, deep, seed)
@@ -479,9 +506,12 @@ def bare_head(img: np.ndarray, X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarr
     behind = sstep(back, back - 0.02, X[first, 2])
     scalp = (X[first, 1] > top) | (behind > 0)
     d, j = cKDTree(np.asarray(hair.vertices)).query(X[first])
+    ends = np.zeros(n)                                    # the hair's own ends, painted on the skin before its border
     if scalp.any() and "colour" in hair.metadata:         # as far as the hair reaches: a high hairline stays bare
-        w = (np.maximum(sstep(top, top + 0.012, X[first, 1]), behind) * (1 - sstep(0.008, 0.016, d)))[:, None]
-        colour = np.where(known[:, None], colour, colour * (1 - w) + 0.6 * hair.metadata["colour"][j] * w)
+        dark = 0.7 * hair.metadata["colour"][j]
+        w = (np.maximum(sstep(top + 0.01, top + 0.03, X[first, 1]), behind) * (1 - sstep(0.004, 0.012, d)))[:, None]
+        colour = np.where(known[:, None], colour, colour * (1 - w) + dark * w)
+        ends = sstep(top - 0.02, top - 0.01, X[first, 1]) * (1 - sstep(0.0, 0.009, d)) * (1 - behind)
     new = np.where(known, 0.0, 1.0)
     for _ in range(2):
         new = np.maximum(new, 0.5 * (new + (new - (A @ new) / np.maximum(A.diagonal(), 1))))
@@ -493,6 +523,15 @@ def bare_head(img: np.ndarray, X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarr
     w = np.einsum("ij,ij->i", b, new[f]).clip(0, 1)[:, None]
     out = img.astype(float).copy()
     out[hit] = out[hit] * (1 - w) + np.einsum("ij,ijk->ik", b, colour[f]) * w
+    some = np.nonzero(ends[f].max(1) > 0)[0]
+    if len(some):                                         # single hairs of different lengths, not a blurred edge
+        P = np.einsum("ij,ijk->ik", b[some], X[first][f[some]])
+        round_ = np.arctan2(P[:, 0] - X[first, 0].mean(), P[:, 2] - back) * 0.09 / HAIR
+        length = np.interp(round_ % 997, np.arange(998), np.random.default_rng(0).random(998))
+        e = np.einsum("ij,ij->i", b[some], ends[f[some]])
+        h = (0.6 * sstep(length - 0.4, length + 0.4, e) * sstep(0, 0.3, e))[:, None]
+        y, x = (v[some] for v in np.nonzero(hit))
+        out[y, x] = out[y, x] * (1 - h) + np.einsum("ij,ijk->ik", b[some], dark[f[some]]) * h
     if (~hit).any():
         from scipy.ndimage import distance_transform_edt
 

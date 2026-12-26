@@ -38,3 +38,6 @@ First usable version.
 - `photo2avatar doctor`: checks GPU, CUDA, Blender + MPFB, Node.js, disk and RAM and says how to fix gaps.
 - Colab notebook and setup script for a free T4.
 - Claude Code plugin: skill plus MCP server (`check_setup`, `install`, `build_avatar`, `preview_avatar`).
+- No dark cracks while the avatar talks: scraps of the statue's skin on the jaw are gone, the closed mouth's line is
+  lifted off the lips, and neighbouring texture islands no longer bleed into each other.
+- The hair starts on the forehead: its front border lies on the head, with fine painted hairs before it instead of a grey band.

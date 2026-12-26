@@ -11,7 +11,7 @@ import numpy as np
 
 from .. import blender, paths
 
-VERSION = "v4"
+VERSION = "v5"
 # front render used to find the template's own landmarks (glTF metres; the template face is ~0.25 m tall)
 LM_SCALE, LM_CENTER_Y, LM_SIZE = 3400.0, 1.56, 1024
 

@@ -10,6 +10,7 @@ from scipy.spatial import cKDTree
 
 from ..post.texture import bilinear, skin_chroma, smoothstep, to_albedo
 
+LIP_LEAST = 0.8                                # of the lips' middle brightness, for their darkest spot
 MOUTH_RGB = np.array([0.16, 0.06, 0.06])   # inner lips and mouth: lit by a player, 0.32 read as lipstick
 RAY_OFFSET_M = 0.004
 MARGIN_PX = 6                # texels outside a UV island that repeat its edge
@@ -177,7 +178,7 @@ def shaded(img: np.ndarray, uv: np.ndarray, move: np.ndarray) -> np.ndarray:
 def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: trimesh.Trimesh,
                  mouth: np.ndarray, eyes: np.ndarray | None = None, eye_ring: np.ndarray | None = None,
                  side: np.ndarray | None = None, size: int = 2048, photo=None, photo_map=None,
-                 alpha: np.ndarray | None = None, grain=None) -> np.ndarray:
+                 alpha: np.ndarray | None = None, grain=None, lips: np.ndarray | None = None) -> np.ndarray:
     """Colour every texel of the fitted head from the statue surface just outside it (rays along -normal).
 
     mouth: vertices inside the mouth (dark). eyes / eye_ring / side (template x of each vertex): the lids get
@@ -186,6 +187,7 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
     where the face looks at the camera and nothing is in front of it, colour comes straight from the
     full-resolution photo instead of the statue's texture atlas (a few pixels per millimetre more).
     grain: brightness factors of skin at 3D points, for the sides the photo does not show: without pores they were wax.
+    lips: (n,) 0-1. The photo's closed mouth is a dark line: painted on the lips' edges it opened into black cracks.
     """
     tex_img = statue_texture(statue)
     tid, bary = rasterize(tri_uv, size)
@@ -236,6 +238,13 @@ def head_texture(X: np.ndarray, tris: np.ndarray, tri_uv: np.ndarray, statue: tr
             pc = pc * np.clip(gain, 1 / PHOTO_GAIN_MAX, PHOTO_GAIN_MAX)
         col[sel] = col[sel] * (1 - w[sel, None]) + pc * w[sel, None]
     m = np.einsum("ij,ij->i", b, mouth[t].astype(float))
+    if lips is not None:
+        w = np.einsum("ij,ij->i", b, lips[t])
+        lum = col.mean(1)
+        lip = (w > 0.99) & (m == 0)
+        if lip.sum() > 50:
+            col *= (1 + w * (np.maximum(LIP_LEAST * np.median(lum[lip]) / np.maximum(lum, 1e-3), 1) - 1))[:, None]
+        m = smoothstep(0.5, 1.0, m)                  # the lining's dark starts behind the lips' edge, not on it
     col = col * (1 - m[:, None]) + MOUTH_RGB * m[:, None]
     if eyes is not None and eye_ring is not None and side is not None:
         ew = np.einsum("ij,ij->i", b, eyes[t].astype(float))

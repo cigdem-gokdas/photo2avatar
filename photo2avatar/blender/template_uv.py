@@ -14,6 +14,8 @@ import bpy
 import numpy as np
 
 FACE_SCALE = 2.0
+# seen from afar a viewer reads a few texels past an island's edge: next to the dark mouth that made black dots
+MARGIN = 0.01
 
 
 def main():
@@ -52,7 +54,7 @@ def main():
     co[face & keep] = centre + (co[face & keep] - centre) * FACE_SCALE
     me.vertices.foreach_set("co", co.ravel())
     select(kept)
-    bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.003, scale_to_bounds=True)
+    bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=MARGIN, scale_to_bounds=True)
     bpy.ops.object.mode_set(mode="OBJECT")
     luv = np.empty(len(me.loops) * 2, np.float32)
     uv.data.foreach_get("uv", luv.ravel())

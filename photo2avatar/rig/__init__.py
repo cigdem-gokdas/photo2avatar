@@ -44,6 +44,7 @@ SKIN_GRAIN = 0.08            # natural log: pores and fine lines, no mole twice
 BODY_SKIN, FACE_LABEL = 2, 3
 SHELL_DIVE_M = 0.0025    # depth the statue's cut edge reaches under the template face ...
 SHELL_DIVE_FADE_M = 0.008  # ... back to the surface over this distance from the cut
+SCRAP = 0.006             # m off the head within which the statue's skin is left out beside the face
 TUCK_FADE, TUCK_UNDER = 0.02, 0.001        # m over which the statue's cut skin is laid under the head, and how deep
 SKIN_LAY_M = 0.02         # ... and beside it bare skin is laid onto the template over this distance
 MIN_SHELL_ISLAND = 300   # faces; smaller statue pieces left inside the face are dropped
@@ -138,6 +139,19 @@ def tuck(shell: trimesh.Trimesh, drop: np.ndarray, share: np.ndarray, head: trim
     return V
 
 
+def over_face(shell: trimesh.Trimesh, head: trimesh.Trimesh, low: float, back: float) -> np.ndarray:
+    """Faces of the statue just off the head, above `low` and in front of z = `back`: the jaw, not the neck. The head
+    under them is whole and moves with the mouth; they were scraps that stayed behind when it talked."""
+    mid = np.asarray(shell.triangles_center)
+    i = np.nonzero((mid[:, 1] > low) & (mid[:, 2] > back))[0]
+    out = np.zeros(len(mid), bool)
+    if len(i):
+        edges, count = np.unique(head.edges_sorted, axis=0, return_counts=True)
+        c, off, _ = trimesh.proximity.closest_point(head, mid[i])
+        out[i] = (off < SCRAP) & (cKDTree(head.vertices[np.unique(edges[count == 1])]).query(c)[0] > 0.001)
+    return out
+
+
 def bare_ears(shell: trimesh.Trimesh, share: np.ndarray, L: np.ndarray) -> np.ndarray:
     """The share of hair without locks on an ear that shows: where most of the ear is skin, all of it is."""
     V, F = np.asarray(shell.vertices), np.asarray(shell.faces)
@@ -170,7 +184,14 @@ def own_hair(shell, share, head, X, T, tpl, reg, L, beard):
     drop = cKDTree(P).query(mid)[0] < 0.03 * ((mid[:, 1] - from_) / 0.03).clip(0, 1)
     share = bare_ears(shell, share, L)
     before = np.array(shell.vertices)
-    shell.vertices = tuck(shell, drop, share, trimesh.Trimesh(X, T[use[T].all(1)], process=False))
+    surface = trimesh.Trimesh(X, T[use[T].all(1)], process=False)
+    scraps = over_face(shell, surface, chin + 0.012, ears[2] - 0.01)
+    shell.vertices = tuck(shell, drop, share, surface)
+    drop |= scraps
+    V = np.asarray(shell.vertices)
+    if (share > 0.5).any() and np.percentile(V[share > 0.5, 1], 5) > chin - 0.02:
+        # short hair ends at the ears: what is on the jaw is beard or shadow
+        share[(V[:, 1] < ears[1] - 0.025) & (V[:, 1] > chin) & (V[:, 2] > ears[2] - 0.02)] = 0.0
     from ..post.texture import bilinear
 
     front = reg["inside"] & (reg["oval_d"] > 0.012)
@@ -449,6 +470,13 @@ def hand_texture(rgba: np.ndarray, parts: np.ndarray, base_png: Path, out_png: P
     return target.round(4).tolist()
 
 
+def lip_rim(T: np.ndarray, mouth: np.ndarray, lips: np.ndarray) -> np.ndarray:
+    """(n,) 1 on the lips and on the vertices next to the mouth's lining."""
+    rim = np.zeros(len(mouth), bool)
+    rim[T[mouth[T].any(1)]] = True
+    return ((rim & ~mouth) | lips).astype(float)
+
+
 def ear_flap(V: np.ndarray, N: np.ndarray, statue: trimesh.Trimesh, near: np.ndarray) -> np.ndarray:
     """Of the `near` vertices, those on the ear itself: where the statue is thin, a little way round, and what
     the thin rim encloses (the ear's hollow, which is as deep as the skull behind it)."""
@@ -688,6 +716,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
                           side=tpl.data["body/verts"][:, 0].astype(float), size=tex,
                           photo=PhotoSource.load(prep_dir), photo_map=photo_map,
                           alpha=rgba[..., 3] * face_rim(parts),
+                          lips=lip_rim(T, f.mouth, reg["lips"]),
                           grain=lambda P: pores(rgba, cheeks, P, pr["s"], SKIN_GRAIN))
     if beard is None:                        # it would shave it off
         head = clean_neck(head, T, tpl.head_uv, X, reg["under"] | hidden_skin(tpl, reg), chin_front(tpl, reg))

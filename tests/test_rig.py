@@ -286,3 +286,12 @@ def test_hands_under_sleeves_take_the_hands_own_colour_not_tanned_legs():
     pose = {"left_elbow": [62, 100, 1.0], "left_wrist": [62, 178, 1.0], "left_index": [62, 205, 1.0]}
     rgb, bare = hand_skin(rgba, parts, pose)
     assert np.allclose(rgb, [0.85, 0.75, 0.7]) and not bare
+
+
+def test_the_lips_edge_has_no_black_line_from_the_closed_mouth():
+    from photo2avatar.rig import lip_rim
+
+    T = np.array([[0, 1, 2], [1, 2, 3], [3, 4, 5]])
+    mouth = np.array([True, False, False, False, False, False])
+    lips = np.array([False, False, False, True, False, False])
+    assert lip_rim(T, mouth, lips).tolist() == [0, 1, 1, 1, 0, 0]

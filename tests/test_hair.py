@@ -6,7 +6,7 @@ import trimesh
 from PIL import Image
 
 from photo2avatar.rig import tuck
-from photo2avatar.rig.hair import bare_head, comb, dress, hug, true_share, volume
+from photo2avatar.rig.hair import atlas, bare_head, comb, dress, hug, true_share, volume
 
 HAIR, SKIN = np.array([0.2, 0.12, 0.08]), np.array([0.8, 0.6, 0.5])
 
@@ -197,9 +197,31 @@ def test_short_hair_closes_in_on_the_head_at_its_border():
     hair = volume(m.vertices, m.faces, np.where(share[:, None] > 0.5, HAIR, SKIN), share)
     skull = ball(0.085).vertices
     before = hair.vertices.copy()
-    hug(hair, np.asarray(skull), 1.4, -1.0)
+    hug(hair, np.asarray(skull), 1.4, -1.0, 0.005)
     off = np.linalg.norm(hair.vertices - [0, 1.6, 0], axis=1) - 0.085
     rim = np.unique(hair.metadata["border"])
     assert off[rim].max() < 0.009
     crown = before[:, 1] > 1.69
     assert np.allclose(hair.vertices[crown], before[crown], atol=1e-3)
+
+
+def test_scraps_on_the_jaw_go_and_the_neck_stays():
+    from photo2avatar.rig import over_face
+
+    head = ball(0.08)
+    head = head.submesh([np.nonzero(head.triangles_center[:, 1] > 1.5)[0]], append=True)
+    scraps = ball(0.083)
+    out = over_face(scraps, head, 1.55, 0.0)
+    mid = scraps.triangles_center
+    assert out[(mid[:, 1] > 1.56) & (mid[:, 2] > 0.01)].all() and not out[(mid[:, 1] < 1.54) | (mid[:, 2] < 0)].any()
+    assert not over_face(ball(0.095), head, 1.55, 0.0).any()
+
+
+def test_a_red_lock_does_not_show_at_the_edge_of_a_brown_one():
+    locks = {"colours": np.repeat(np.array([HAIR, [0.8, 0.05, 0.05], HAIR, HAIR])[:, None], 8, 1),
+             "lock": np.arange(4), "uv": np.zeros((4, 2))}
+    img, at = atlas(locks, 256)
+    brown = at[[0, 2, 3]].astype(int)
+    for x, y in brown:
+        near = img[max(y - 1, 0):y + 2, max(x - 1, 0):x + 2]
+        assert (near[..., 0] / near[..., 1].clip(0.01)).max() < 3
