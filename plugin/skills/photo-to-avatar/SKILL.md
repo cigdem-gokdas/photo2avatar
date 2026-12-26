@@ -30,7 +30,7 @@ of this plugin do the work; this page is the playbook.
 4. **Preview**: `preview_avatar(folder)` starts the viewer and opens the browser: photo, statue, and the
    avatar talking. The user can type a sentence in English or Turkish and press *Speak*.
 5. Hand over the path of `avatar.glb` and mention how to use it: photo2avatar's own web player
-   (`photo2avatar/player/player.js`; see "Player" in the README), three.js, or any glTF viewer.
+   (`photo2avatar/player/player.js`; see docs/player.md), three.js, or any glTF viewer.
 
 ## Remote generation (`where="hf"`)
 

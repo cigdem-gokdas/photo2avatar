@@ -24,15 +24,15 @@ def test_mcp_config_runs_the_bundled_script():
     assert (plugin / script.removeprefix("${CLAUDE_PLUGIN_ROOT}/")).is_file()
 
 
-def test_server_tools_match_the_skill_and_readme():
+def test_server_tools_match_the_skill_and_guide():
     src = (ROOT / "plugin" / "mcp" / "server.py").read_text()
     tools = {f.name for f in ast.walk(ast.parse(src)) if isinstance(f, ast.FunctionDef)
              and any("tool" in ast.unparse(d) for d in f.decorator_list)}
     assert tools == {"check_setup", "install", "build_avatar", "preview_avatar"}
     assert re.search(r"# dependencies = \[.*\"mcp", src)        # inline metadata for `uv run --script`
     skill = (ROOT / "plugin" / "skills" / "photo-to-avatar" / "SKILL.md").read_text()
-    readme = (ROOT / "README.md").read_text()
-    assert all(f"`{t}`" in readme for t in tools) and {"check_setup", "build_avatar", "preview_avatar"} <= {
+    guide = (ROOT / "docs" / "guide.md").read_text()
+    assert all(f"`{t}`" in guide for t in tools) and {"check_setup", "build_avatar", "preview_avatar"} <= {
         t for t in tools if f"`{t}" in skill}
 
 

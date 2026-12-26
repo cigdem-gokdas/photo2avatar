@@ -2,14 +2,15 @@
 
     ../../.venv/bin/python -I assemble.py /tmp/readme_frames
 Writes examples/talking.gif, examples/avatar/NAME.jpg, examples/avatar/NAME_talking.jpg and
-examples/before_after.jpg (inputs come from examples/inputs, bust views from out/NAME/avatar/views.png).
+examples/before_after.jpg and examples/pipeline.jpg (inputs come from examples/inputs, the cut-out and bust views from
+out/NAME).
 """
 
 import json
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ["ayla", "deniz", "kerem"]
@@ -24,6 +25,24 @@ def best_frame(openness: list[list[float]], used: set[int]) -> int:
     return max(ok, key=lambda i: openness[i][0])
 
 
+def pipeline(talking: Image.Image) -> None:
+    """Photo, cut-out, shape and talking avatar in one row."""
+    shape = Image.open(ROOT / "examples/triposg/ayla.jpg").convert("RGB").crop((256, 0, 512, 256))
+    cut = Image.open(ROOT / "out/ayla/prep/person.png").convert("RGBA")
+    white = Image.new("RGBA", cut.size, "white")
+    steps = [Image.open(ROOT / "examples/inputs/ayla.jpg").convert("RGB").crop((0, 128, 768, 896)),
+             Image.alpha_composite(white, cut).convert("RGB"), shape, talking]
+    row = Image.new("RGB", (4 * PANEL + 3 * 40, PANEL), "white")
+    draw = ImageDraw.Draw(row)
+    for k, im in enumerate(steps):
+        x = k * (PANEL + 40)
+        row.paste(im.resize((PANEL, PANEL), Image.LANCZOS), (x, 0))
+        if k:
+            y = PANEL // 2
+            draw.line([(x - 24, y - 9), (x - 15, y), (x - 24, y + 9)], fill="#898781", width=3, joint="curve")
+    row.save(ROOT / "examples/pipeline.jpg", quality=90)
+
+
 def main(frames: Path) -> None:
     openness = json.loads((frames / "openness.json").read_text())
     n_frames = len(openness[NAMES[0]])
@@ -36,6 +55,8 @@ def main(frames: Path) -> None:
         print(f"{name}: talking screenshot from frame {f} (jaw {openness[name][f][0]})")
         shot = Image.open(frames / f"{name}_{f:03d}.png").convert("RGB")
         shot.save(ROOT / "examples/avatar" / f"{name}_talking.jpg", quality=90)
+        if name == "ayla":
+            pipeline(shot)
 
     # GIF: three avatars side by side, one shared palette (white background stays clean).
     strips = []
@@ -54,14 +75,14 @@ def main(frames: Path) -> None:
     gif[0].save(out, save_all=True, append_images=gif[1:], duration=80, loop=0, optimize=True, disposal=1)
     print(f"{out.name}: {len(gif)} frames, {out.stat().st_size / 1e6:.2f} MB")
 
-    # before/after: input photo (head and shoulders) next to the avatar's front view.
+    # before/after: input photo (head and shoulders) next to the avatar in the player, before it speaks.
     width = 6 * PANEL + 11 * GAP
     ba = Image.new("RGB", (width, PANEL), "white")
     x = 0
     for name in NAMES:
         px, py, s = PHOTO_CROP[name]
         photo = Image.open(ROOT / "examples/inputs" / f"{name}.jpg").convert("RGB").crop((px, py, px + s, py + s))
-        front = Image.open(ROOT / "out" / name / "avatar" / "views.png").convert("RGB").crop((56, 16, 456, 416))
+        front = Image.open(frames / f"{name}_000.png").convert("RGB")
         for im in (photo, front):
             ba.paste(im.resize((PANEL, PANEL), Image.LANCZOS), (x, 0))
             x += PANEL + GAP
