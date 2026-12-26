@@ -71,12 +71,12 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
     skirt, tubes = None, None
     if full and face_meta.get("pose"):       # arms on the body, crossed legs
         from ..rig.body import joints_3d
-        from .split import hem_height, split_limbs
+        from .split import covered_arms, hem_height, split_limbs
 
         J = joints_3d(c.mesh, face_meta["pose"], proj)
         hem = hem_height(parts, proj, J)
-        limbs = split_limbs(c.mesh, J, hem)
-        touching = bool(limbs.arms or limbs.legs is not None or limbs.warnings)
+        limbs = split_limbs(c.mesh, J, hem, covered_arms(parts, face_meta["pose"]))
+        touching = bool(limbs.arms or limbs.draped or limbs.legs is not None or limbs.warnings)
         keep = keep or (touching and pose == "auto")
         if keep:                             # a whole statue looks better than limbs that were guessed apart
             if limbs.arms:                   # where the arms are still tells skin from cloth

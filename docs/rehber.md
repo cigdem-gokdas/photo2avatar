@@ -18,6 +18,8 @@
    - Büst: baş ve omuzlar, yüz en az 300 piksel genişlikte.
    - Işık dengeli olsun: yandan vuran sert güneş ya da lamba dokuda kalır. Gölgede kalan yüz koyu çıkar;
      `--light 2` renkleri aydınlatır.
+   - Boydan fotoğrafta yüz küçük kalır. `--face yakin.jpg` yüzü aynı kişinin aynı yönden çekilmiş ikinci bir
+     fotoğrafından alır; saç, kıyafet ve beden ilk fotoğraftan gelir.
 3. **Önce kesimi denetle** (yaklaşık 20 saniye):
    ```bash
    uv run photo2avatar prep ben.jpg         # -> out/ben/prep/preview.jpg ve fotoğrafla ilgili uyarılar

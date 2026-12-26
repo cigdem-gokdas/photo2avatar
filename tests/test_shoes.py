@@ -23,6 +23,9 @@ def test_shoe_colour_from_the_feet():
 def test_no_shoes_on_bare_or_hidden_feet():
     assert shoes.shoe_colour(*_person(shoes.BODY_SKIN)) is None     # bare feet
     assert shoes.shoe_colour(*_person(4)) is None                   # a long dress, feet not seen
+    seen = {f"{s}_foot_index": [0, 0, 0.9] for s in ("left", "right")}
+    assert np.allclose(shoes.shoe_colour(*_person(4), seen), [0.1, 0.2, 0.6])       # boots labelled as clothes
+    assert shoes.shoe_colour(*_person(shoes.BODY_SKIN), seen) is None
     rgba, parts = _person(shoes.SHOES)
     parts[:150] = shoes.SHOES                                        # label 5 high up (a bag) is not shoes
     parts[184:190] = 4

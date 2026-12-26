@@ -43,7 +43,7 @@ triposg = [
     "huggingface_hub>=0.27",
     "safetensors>=0.4",
     "trimesh>=4.5",
-    "diso>=0.1.4",
+    "scikit-image>=0.24",
 ]
 
 # remote generation on Hugging Face Spaces (`--where hf`)
@@ -60,12 +60,7 @@ photo2avatar = "photo2avatar.cli:main"
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.uv]
-# uv's own Python ships the headers C/CUDA extensions need (no python3-dev package required)
 python-preference = "only-managed"
-
-# diso compiles a CUDA extension: build it against exactly the torch it will run with
-[tool.uv.extra-build-dependencies]
-diso = ["torch==2.9.1", "setuptools", "wheel", "ninja"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]

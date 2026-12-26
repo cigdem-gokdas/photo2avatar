@@ -85,7 +85,8 @@ def test_motions_on_the_template():
                          timeout=600).stdout
     line = next(x for x in out.splitlines() if x.startswith("RESULT "))
     r = json.loads(line[7:])
-    assert r["made"] == ["idle", "nod", "shake", "wave", "turn", "ok", "handup", "thumbsup", "shrug", "namaste"]
+    assert r["made"] == ["idle", "nod", "shake", "wave", "turn", "ok", "handup", "thumbsup", "shrug", "namaste",
+                         "walk", "tap"]
     # the waving wrist is a little under the skull's joint (level with the ears), so the hand is beside the head;
     # any higher and the upper arm pulls the shirt up with it
     assert -0.09 < r["hand_above_head"] < 0.04
@@ -101,6 +102,9 @@ def test_motions_on_the_template():
     assert r["palms_apart"] < 0.06 and r["fingers_up"] > 0.1
     assert r["shrug_wide"] > 0.6 and r["shoulders_up"] > 0.01 and r["handup"] > 0
     assert r["nod_down"] > 0.15                                # the nod tips the face down
+    assert r["walk_step"] > 0.02 and r["walk_uneven"] < 0.15 * r["walk_step"]     # the planted foot goes back evenly
+    assert r["walk_lift"] < 0.012                              # ... and stays on the floor
+    assert r["tap_out"] > 0.4 and abs(r["tap_height"]) < 0.15 and r["tap_first"] > 0.03     # index finger first
 
 
 def _eye_scene():

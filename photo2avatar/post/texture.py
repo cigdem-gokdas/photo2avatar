@@ -21,6 +21,7 @@ from scipy.spatial import cKDTree
 from . import hidden
 from .beard import bristles, grown
 from .cloth import Cloth
+from .split import covered_arms
 from .wisps import hanging
 
 FACING = (0.2, 0.5)        # n·view: below the first no photo colour, above the second full photo colour
@@ -528,6 +529,12 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
     on = under_skirt_top(V, skirt, own_arm) & ~known
     if on.any() and (cloth := (seeds >= 0) & ~skin[seeds.clip(0)]).any():
         lab[on] = 1 + hidden.spread(graph, np.where(cloth, seeds, -1))[on]     # no legs through a skirt
+    if back_of_head is not None and pose and len(covered_arms(parts, pose)) == 2:
+        nape_y, ear_z, cx, half_w = back_of_head      # no bare shoulder under hair that hangs over a coat
+        aside = np.hypot(V[:, 0] - cx, V[:, 2] - ear_z + 0.5 * half_w) > 1.1 * half_w
+        on = ~known & aside & (V[:, 1] < nape_y - 0.02) & (V[:, 1] > nape_y - 0.45) & skin[lab - 1]
+        if on.any() and (cloth := (seeds >= 0) & ~skin[seeds.clip(0)]).any():
+            lab[on] = 1 + hidden.spread(graph, np.where(cloth, seeds, -1))[on]
     lab[is_hair] = 0
     # colours: the material's own, near the visible surface shifted to the shade it has there
     base = np.vstack([np.median(vc[hair_seen], 0) if hair_seen.sum() > 50 else

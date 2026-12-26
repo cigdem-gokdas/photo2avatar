@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from photo2avatar.post.split import hand_grown_on
+from photo2avatar.post.split import covered_arms, hand_grown_on
 
 J = {"left_elbow": np.array([0.2, 1.1, 0.0]), "left_wrist": np.array([0.2, 0.85, 0.0]),
      "left_index": np.array([0.2, 0.76, 0.0])}
@@ -25,3 +25,11 @@ def person(gap):
 @pytest.mark.parametrize("gap, grown", [(-0.02, True), (0.03, False)])
 def test_hand_on_a_skirt(gap, grown):
     assert hand_grown_on(person(gap), J, "left") == grown
+
+
+def test_a_sleeve_covers_the_arm_and_a_bare_arm_does_not():
+    parts = np.zeros((100, 100), np.uint8)
+    parts[:, :50], parts[:, 50:] = 4, 2                      # clothes on one side, skin on the other
+    pose = {f"{s}_{j}": [x, y, 1.0] for s, x in (("right", 20), ("left", 80))
+            for j, y in (("shoulder", 10), ("elbow", 40), ("wrist", 70))}
+    assert covered_arms(parts, pose) == {"right"}

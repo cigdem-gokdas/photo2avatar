@@ -118,14 +118,16 @@ INSIDE = 0.004               # m outside the measured surface that still belongs
 class Limbs:
     """The limbs post/split.py cut free: which points are theirs, and the weights that follow from it."""
 
-    def __init__(self, tubes: dict[str, Tube], legs: Divide | None):
+    def __init__(self, tubes: dict[str, Tube], legs: Divide | None, draped: list[str] = ()):
         self.tubes, self.legs = tubes, legs                      # "Left" / "Right" -> Tube
+        self.draped = list(draped)                               # arms whose cloth is one with the body's
 
     @staticmethod
     def load(path) -> Limbs:
         npz = np.load(path)
         found = {side.capitalize(): Tube.unpack(npz, side) for side in ("left", "right")}
-        return Limbs({k: v for k, v in found.items() if v is not None}, Divide.unpack(npz))
+        return Limbs({k: v for k, v in found.items() if v is not None}, Divide.unpack(npz),
+                     [str(s).capitalize() for s in npz["draped"]] if "draped" in npz else ())
 
     def weights(self, W: dict, P: np.ndarray, joints: dict) -> dict:
         """Bone weights that respect the cuts: the limb's bones move the limb and nothing beside it.

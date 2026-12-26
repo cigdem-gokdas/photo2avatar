@@ -43,7 +43,7 @@ def test_skill_frontmatter():
 
 
 def test_install_docs_use_marketplace_add():
-    for name in ("README.md", "README.tr.md"):
+    for name in ("docs/guide.md", "docs/rehber.md"):
         text = (ROOT / name).read_text()
         assert "/plugin marketplace add cigdem-gokdas/photo2avatar" in text
         assert "/plugin install photo2avatar@photo2avatar" in text

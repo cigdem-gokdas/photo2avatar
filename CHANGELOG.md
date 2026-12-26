@@ -37,7 +37,12 @@ First usable version.
 - `photo2avatar view`: local page with the photo, the statue and the avatar talking in English or Turkish.
 - `photo2avatar doctor`: checks GPU, CUDA, Blender + MPFB, Node.js, disk and RAM and says how to fix gaps.
 - Colab notebook and setup script for a free T4.
+- A container image with everything the pipeline needs. Installing no longer takes the CUDA toolkit.
 - Claude Code plugin: skill plus MCP server (`check_setup`, `install`, `build_avatar`, `preview_avatar`).
 - No dark cracks while the avatar talks: scraps of the statue's skin on the jaw are gone, the closed mouth's line is
   lifted off the lips, and neighbouring texture islands no longer bleed into each other.
 - The hair starts on the forehead: its front border lies on the head, with fine painted hairs before it instead of a grey band.
+- Full bodies walk and tap: `player.walkTo(x, z)` on feet that do not slide, `player.tap(point)` with the index finger.
+- `--face photo.jpg`: a full-body photo gets its face from a closer or better lit photo of the same person.
+- `--pose free` leaves capes and wide coats whole: the cloth follows the arm instead of being cut.
+- Boots that the photo's labels take for clothes are built as shoes.

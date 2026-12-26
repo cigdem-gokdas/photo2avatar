@@ -190,7 +190,9 @@ def heat_weights(shell, rig, sides=("Left", "Right")):
     print("HEAT", len(W), "bones,", int(empty.sum()), "vertices filled from neighbours")
     W = {k: w / np.maximum(total, 1e-6) for k, w in W.items()}
     co = np.array([v.co[:] for v in shell.data.vertices])
-    W = limit_arms(W, co, rig, [s for s in sides if s not in LIMBS.tubes])
+    W = limit_arms(W, co, rig, [s for s in sides if s not in LIMBS.tubes and s not in LIMBS.draped])
+    if LIMBS.draped:
+        W = drape(W, shell, co, rig)
     if LIMBS.tubes or LIMBS.legs:
         heads = {x.name: np.array(x.head_local) @ TO_BLENDER for x in rig.data.bones}
         W = LIMBS.weights(W, co @ TO_BLENDER, heads)
@@ -198,6 +200,36 @@ def heat_weights(shell, rig, sides=("Left", "Right")):
 
 
 ARM_BONES = ("Arm", "ForeArm", "Hand")
+DRAPE = 0.09         # m over which a cape passes from the arm under it to the body
+
+
+def drape(W, shell, co, rig):
+    """A cape or a wide coat follows the arm under it and hangs from the body beside it: the weights around the
+    arms run into each other over DRAPE instead of changing within a finger's width."""
+    e = np.array([x.vertices[:] for x in shell.data.edges])
+    n = len(co)
+    count = np.maximum(np.bincount(e.ravel(), minlength=n), 1)
+
+    def spread(w):
+        return (np.bincount(e[:, 0], w[e[:, 1]], n) + np.bincount(e[:, 1], w[e[:, 0]], n)) / count
+
+    step = float(np.median(np.linalg.norm(co[e[:, 0]] - co[e[:, 1]], axis=1)))
+    rounds = int(min((DRAPE / max(step, 1e-3)) ** 2, 600))
+    near = np.zeros(n)                                       # how much of this is the arms' business
+    for side in LIMBS.draped:
+        for part in ARM_BONES:
+            near = np.maximum(near, (W.get(side + part, np.zeros(n)) > 0.02).astype(float))
+    for _ in range(rounds // 4):
+        near = np.maximum(near, spread(near))
+    near *= sstep(0.0, 0.04, rig.data.bones["Neck"].head_local.z - co[:, 2])
+    soft = {k: w.copy() for k, w in W.items()}
+    for k in soft:
+        for _ in range(rounds):
+            soft[k] = soft[k] * (1 - 0.5 * near) + 0.5 * near * spread(soft[k])
+    print("DRAPE", LIMBS.draped, rounds, "rounds")
+    return soft
+
+
 ARM_RADIUS = 0.32    # limb radius / bone length, generous for sleeves (upper arm ~9 cm on 28 cm)
 
 
@@ -1035,7 +1067,8 @@ def repose(rig, meshes, targets):
             x.select_set(x is o)
         before = _edge_lengths(o)
         bpy.ops.object.modifier_apply(modifier="Armature")
-        cut_torn(o, before)
+        if not LIMBS.draped:                 # soft weights stretch a cape, they do not tear it
+            cut_torn(o, before)
         o.modifiers.new("Armature", "ARMATURE").object = rig
     bpy.context.view_layer.objects.active = rig
     for o in bpy.context.scene.objects:

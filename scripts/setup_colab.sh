@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up a fresh Google Colab GPU runtime (Ubuntu, root, CUDA toolkit present) for `photo2avatar build`.
+# Set up a fresh Google Colab GPU runtime (Ubuntu, root) for `photo2avatar build`.
 # Usage: bash scripts/setup_colab.sh [repo-url-or-local-path]
 # Safe to run again: finished steps are skipped.
 set -euo pipefail
@@ -52,18 +52,6 @@ else
   fi
 fi
 cd "$REPO_DIR"
-
-# nvcc is needed to compile the `diso` CUDA extension
-if ! have nvcc; then
-  for d in /usr/local/cuda /usr/local/cuda-*; do
-    if [ -x "$d/bin/nvcc" ]; then export CUDA_HOME="$d"; export PATH="$d/bin:$PATH"; break; fi
-  done
-fi
-have nvcc || { echo "nvcc not found: this runtime needs the CUDA toolkit" >&2; exit 1; }
-export CUDA_HOME="${CUDA_HOME:-$(dirname "$(dirname "$(command -v nvcc)")")}"
-echo "nvcc: $(nvcc --version | tail -n 1)"
-# T4 is compute capability 7.5; avoids compiling for every architecture
-export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-7.5}"
 
 uv sync --extra triposg
 

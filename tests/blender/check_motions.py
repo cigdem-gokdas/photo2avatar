@@ -67,6 +67,23 @@ sc.frame_set(7)
 turned = pb["Head"].matrix.to_3x3() @ rig.data.bones["Head"].matrix_local.to_3x3().inverted()
 fwd = turned @ __import__("mathutils").Vector((0, -1, 0))
 out["nod_down"] = -fwd.z
+m._rest(rig)
+ad.action = bpy.data.actions["walk"]
+back, low = [], []
+for f in range(0, 25):
+    sc.frame_set(f)
+    if 4 <= f <= 10:                                  # the left foot flat on the floor
+        back.append(bone("LeftFoot").y)
+        low.append(bone("LeftFoot").z - rig.data.bones["LeftFoot"].head_local.z)
+steps = [b - a for a, b in zip(back, back[1:], strict=False)]
+out["walk_step"], out["walk_uneven"] = sum(steps) / len(steps), max(steps) - min(steps)
+out["walk_lift"] = max(map(abs, low))
+m._rest(rig)
+ad.action = bpy.data.actions["tap"]
+sc.frame_set(20)
+tip, arm = bone("RightHandIndex4"), bone("RightArm")
+out["tap_out"], out["tap_height"] = arm.y - tip.y, tip.z - arm.z
+out["tap_first"] = min(bone(f"RightHand{f}4").y for f in ("Middle", "Ring", "Pinky")) - tip.y
 out["tracks"] = {a.name: sorted({fc.data_path.split('"')[1] for fc in m._fcurves(a)}) for a in bpy.data.actions
                  if a.name in made}
 print("RESULT", json.dumps(out))

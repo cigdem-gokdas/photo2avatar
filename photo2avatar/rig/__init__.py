@@ -780,7 +780,7 @@ def build_rig(statue_dir: str | Path, prep_dir: str | Path, out_dir: str | Path,
                                          pose=face.get("pose"), arm_albedo=forearm_albedo(statue, joints, skin_albedo),
                                          hand_uv=template_hand_uv(tpl), wrist=template_wrist(tpl))
     shoes = None
-    shoe_rgb = shoe_colour(rgba, np.asarray(Image.open(prep_dir / "parts.png"))) if full else None
+    shoe_rgb = shoe_colour(rgba, np.asarray(Image.open(prep_dir / "parts.png")), face.get("pose")) if full else None
     asset = tpl.mpfb_data / "clothes" / SHOE_ASSET
     if shoe_rgb is not None and (asset / f"{SHOE_ASSET}.obj").exists():
         shoes = build_shoes(asset, tpl.data["body/verts"].astype(float), names,

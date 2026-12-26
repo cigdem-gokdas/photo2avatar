@@ -112,4 +112,4 @@ def open_url(url: str) -> None:
 
 def url_of(httpd: ThreadingHTTPServer) -> str:
     host, port = httpd.server_address[:2]
-    return f"http://{host}:{port}/"
+    return f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/"

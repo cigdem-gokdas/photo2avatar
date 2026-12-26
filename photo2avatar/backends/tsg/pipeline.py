@@ -4,7 +4,7 @@
   2. Rectified-flow sampling: x runs from noise (t = 1000) to the shape latent (t = 0) in equal steps,
      x <- x + (t - t_next) / 1000 * v, with classifier-free guidance against all-zero image features.
   3. Surface extraction: the decoder's field on a coarse grid, refined only near the surface, then
-     marching cubes (diso, MIT) at the zero level.
+     marching cubes (scikit-image) at the zero level.
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def extract(net: Networks, latents: torch.Tensor, depth: int = 9, coarse_depth: 
     before and evaluated again only at points next to a sign change, so a 513^3 grid costs a few million
     queries instead of 135 million.
     """
-    import diso
+    from skimage.measure import marching_cubes
 
     dec = net.decoder.to(device)
     kv = dec.latent_context(latents.to(device, next(dec.parameters()).dtype))
@@ -137,7 +137,13 @@ def extract(net: Networks, latents: torch.Tensor, depth: int = 9, coarse_depth: 
     net.decoder.to("cpu")
     kv = None                    # free the cached keys/values
     torch.cuda.empty_cache()
-    v, f = diso.DiffMC(dtype=torch.float32).to(device)(vol.contiguous(), isovalue=0.0, normalize=True)
-    v = (v * 2 - 1) * BOUND
     extract.stats = self_stats
-    return v.cpu().numpy().astype(np.float32), f.cpu().numpy().astype(np.int64)
+    for d in range(3):                       # the surface closes where a shape runs out of the box
+        for end in (0, -1):
+            vol.select(d, end).clamp_(min=1.0)
+    grid = vol.cpu().numpy()
+    del vol
+    if not grid.min() < 0 < grid.max():
+        return np.empty((0, 3), np.float32), np.empty((0, 3), np.int64)
+    v, f, _, _ = marching_cubes(grid, 0.0)
+    return (v * (2 * BOUND / (res - 1)) - BOUND).astype(np.float32), f.astype(np.int64)

@@ -28,6 +28,8 @@ LOOSE = 3.2                  # a sleeve up to this many times as wide as usual i
 ARM_JOINED = 0.42            # share of the upper arm that stays part of the shoulder
 HAND_LENGTH = 0.78           # of the forearm
 MIN_FREE = 0.3               # a limb free in fewer directions than this is inside the cloth: nothing to follow
+CLOTHES, SKIN = 4, 2         # parts.png labels
+DRAPED = 0.2                 # a clothed arm blocked more than this shares one cloth with the body
 TOUCHING = 0.06              # share of directions blocked, over the free part, that counts as a contact
 LEG_JOINED = 0.22            # share of the thigh below the hip joints that is never cut
 SHEET_HALF = 0.15            # m to each side of the legs' middle
@@ -39,6 +41,7 @@ class Split:
     arms: dict[str, Tube] = field(default_factory=dict)
     legs: Divide | None = None
     joints: dict[str, np.ndarray] = field(default_factory=dict)      # depths corrected where the photo misleads
+    draped: list[str] = field(default_factory=list)      # arms under a cape or in a wide coat: the cloth stays whole
     warnings: list[str] = field(default_factory=list)
 
     def save(self, path) -> None:
@@ -47,7 +50,7 @@ class Split:
             data |= tube.pack(side)
         if self.legs is not None:
             data |= self.legs.pack()
-        np.savez(path, **data)
+        np.savez(path, draped=np.array(self.draped, dtype="U5"), **data)
 
 
 def _first_exit(mesh, origins, dirs):
@@ -297,7 +300,6 @@ def leg_sheet(d: Divide):
 
 def hem_height(parts: np.ndarray, proj, J: dict) -> float | None:
     """Height at which cloth ends and bare legs begin, read from the photo's labels; None in trousers."""
-    CLOTHES, SKIN = 4, 2
     ends = []
     for s in ("left", "right"):
         if f"{s}_hip" not in J or f"{s}_knee" not in J or f"{s}_ankle" not in J:
@@ -342,13 +344,31 @@ def hand_grown_on(mesh: trimesh.Trimesh, J: dict, side: str) -> bool:
     return True
 
 
-def split_limbs(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], hem: float | None = None) -> Split:
-    """Cut touching limbs free. `J`: the joints in the mesh's frame (rig.body.joints_3d)."""
+def covered_arms(parts: np.ndarray, pose: dict) -> set[str]:
+    """Sides whose arm the photo shows in clothes down to near the wrist."""
+    H, W = parts.shape
+    out = set()
+    for side in ("left", "right"):
+        a, b, c = (np.array(pose[f"{side}_{j}"][:2]) for j in ("shoulder", "elbow", "wrist"))
+        at = np.array([p + t * (q - p) for p, q in ((a, b), (b, c)) for t in (0.3, 0.5, 0.7)]).round().astype(int)
+        seen = parts[at[:, 1].clip(0, H - 1), at[:, 0].clip(0, W - 1)]
+        if (seen[3:] == CLOTHES).all() and not (seen == SKIN).any():       # hair may hang over the upper arm
+            out.add(side)
+    return out
+
+
+def split_limbs(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], hem: float | None = None,
+                covered: set[str] = frozenset()) -> Split:
+    """Cut touching limbs free. `J`: the joints in the mesh's frame (rig.body.joints_3d). `covered`: arms in long
+    sleeves; where such an arm is one with the cloth beside it, a cut would tear the garment: it only gets
+    softer weights (assemble.py)."""
 
     out = Split(mesh)
     sheets = []
-    for side in ("left", "right"):
-        found = arm_tube(mesh, J, side)
+    tubes = {side: arm_tube(mesh, J, side) for side in ("left", "right")}
+    # the arm that is more one with the cloth first: it tells how the other is to be taken
+    for side in sorted(tubes, key=lambda s: np.inf if tubes[s] is None else tubes[s][1].mean()):
+        found = tubes[side]
         if found is None:
             continue
         tube, free = found
@@ -358,6 +378,9 @@ def split_limbs(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], hem: float | No
         blocked = 1 - float(free[below].mean())
         if blocked < TOUCHING and not hand_grown_on(mesh, J, side):
             continue
+        if side in covered and (blocked > DRAPED or out.draped):       # both sleeves are of one garment
+            out.draped.append(side)
+            continue
         if 1 - blocked < MIN_FREE:
             out.warnings.append(f"the {side} arm is hidden in the clothes: it cannot be freed from them")
             continue
@@ -366,6 +389,8 @@ def split_limbs(mesh: trimesh.Trimesh, J: dict[str, np.ndarray], hem: float | No
         at = {"elbow": float(np.linalg.norm(J[f"{side}_elbow"] - J[f"{side}_shoulder"])), "wrist": wrist}
         for j, s in at.items():
             out.joints[f"{side}_{j}"] = np.array([np.interp(s, tube.s, tube.C[:, i]) for i in range(3)])
+    if out.draped:                           # the other sleeve of the same garment, its wrist hidden
+        out.draped += [s for s in covered if s not in out.draped and s not in out.arms]
     out.legs = leg_divide(mesh, J, hem)
     if out.legs is not None:
         sheets.append(leg_sheet(out.legs))

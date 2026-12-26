@@ -66,13 +66,6 @@ def env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
 
 
-def has_cuda_toolchain() -> bool:
-    """An NVIDIA GPU and nvcc: what building the `triposg` extra (diso) needs."""
-    home = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")
-    nvcc = shutil.which("nvcc") or (home and os.access(Path(home) / "bin" / "nvcc", os.X_OK))
-    return bool(shutil.which("nvidia-smi") and nvcc)
-
-
 def run(args: list[str], cwd: Path, timeout: int, last: int = 60, extra: str | None = "triposg") -> tuple[int, str]:
     p = subprocess.run(command(extra) + args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env())
     lines = [ln for ln in (p.stdout + p.stderr).splitlines()
@@ -95,7 +88,7 @@ def preview(png: Path) -> Image | None:
 
 @mcp.tool()
 def check_setup() -> str:
-    """Check this machine for photo2avatar (GPU, CUDA toolkit, Blender + MPFB, Node.js, disk, RAM). Each
+    """Check this machine for photo2avatar (GPU, Blender + MPFB, Node.js, disk, RAM). Each
     failing check says how to fix it. Call first on a new machine and after a failed build."""
     try:
         code, out = run(["doctor", "--json"], Path.cwd(), 600, last=100_000, extra=None)
@@ -114,10 +107,10 @@ def check_setup() -> str:
 
 @mcp.tool()
 def install(update: bool = False) -> str:
-    """Clone photo2avatar into the plugin's data folder and install it with uv. With an NVIDIA GPU and the CUDA
-    toolkit (nvcc) it also installs PyTorch and compiles one CUDA extension (several minutes, ~6 GB); without,
-    only the Hugging Face client (build_avatar with where="hf"). Model weights (~7.5 GB) download on the
-    first build. Blender, MPFB and Node.js are separate: check_setup says how to get them.
+    """Clone photo2avatar into the plugin's data folder and install it with uv. With an NVIDIA GPU it also
+    installs PyTorch (several minutes, ~6 GB); without, only the Hugging Face client (build_avatar with
+    where="hf"). Model weights (~7.5 GB) download on the first build. Blender, MPFB and Node.js are separate:
+    check_setup says how to get them.
     update: pull the latest version first if already cloned."""
     clone = plugin_clone()
     if clone is None:
@@ -138,7 +131,7 @@ def install(update: bool = False) -> str:
             p = subprocess.run(["git", "-C", str(clone), "pull", "--ff-only"], capture_output=True, text=True,
                                timeout=600)
             log.append(p.stdout + p.stderr)
-        extras = ["hf"] + (["triposg"] if has_cuda_toolchain() else [])
+        extras = ["hf"] + (["triposg"] if shutil.which("nvidia-smi") else [])
         flags = [a for x in extras for a in ("--extra", x)]
         p = subprocess.run(["uv", "sync", *flags], cwd=clone, capture_output=True, text=True, timeout=3600, env=env())
     except subprocess.TimeoutExpired as e:
@@ -146,14 +139,15 @@ def install(update: bool = False) -> str:
     tail = "\n".join((p.stdout + p.stderr).splitlines()[-25:])
     if p.returncode:
         return f"uv sync failed (exit {p.returncode}):\n{tail}"
-    note = "" if "triposg" in extras else (" No NVIDIA GPU or nvcc found, so the local `triposg` extra was skipped: "
-                                          "build with where=\"hf\", or install the CUDA toolkit and run install again.")
+    note = "" if "triposg" in extras else (" No NVIDIA GPU found, so the local `triposg` extra was skipped: "
+                                          "build with where=\"hf\".")
     return f"installed in {clone} (extras: {', '.join(extras)}).{note} Next: check_setup.\n{tail}"
 
 
 @mcp.tool()
 def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backend: str = "triposg",
-                 seed: int = 42, pose: str = "auto", light: float = 1.0, head: str = "auto") -> list:
+                 seed: int = 42, pose: str = "auto", light: float = 1.0, head: str = "auto",
+                 face_path: str = "") -> list:
     """Turn one photo of a person into a rigged, talking avatar.glb: Mixamo skeleton with eye bones, 52 ARKit
     and 15 viseme blendshapes, ~3 MB, with its own motions. ~3 minutes on an 8 GB NVIDIA GPU.
 
@@ -168,6 +162,7 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
     light: brighter colours for a photo taken in the shade, e.g. 2.
     head: "gnm" fits a head to the photo for the face's own relief (needs `photo2avatar setup-head` once, 6 GB of
         RAM, 2 more minutes), "template" does not, "auto" does when it is set up.
+    face_path: a closer or better lit photo of the same person; the face is taken from it, the rest from image_path.
     Returns the log, the output paths and a preview (front, three-quarter, side, back)."""
     img = Path(image_path).expanduser().resolve()
     if not img.is_file():
@@ -175,6 +170,8 @@ def build_avatar(image_path: str, out_dir: str = "", where: str = "local", backe
     out = Path(out_dir).expanduser().resolve() if out_dir else img.parent / "out" / img.stem
     args = ["build", str(img), "-o", str(out), "--where", where, "--backend", backend, "--seed", str(seed),
             "--pose", pose, "--light", str(light), "--head", head]
+    if face_path:
+        args += ["--face", str(Path(face_path).expanduser().resolve())]
     try:
         code, log = run(args, img.parent, 3600, extra="triposg" if where == "local" else "hf")
     except (RuntimeError, subprocess.TimeoutExpired) as e:

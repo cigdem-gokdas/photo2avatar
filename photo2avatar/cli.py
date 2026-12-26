@@ -73,7 +73,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     out = Path(args.out) if args.out else default_out(args.image)
     print(f"[1/6] preparing {args.image}")
     try:
-        r = prepare(args.image, out / "prep", light=args.light)
+        r = prepare(args.image, out / "prep", light=args.light, face_photo=args.face)
     except UnidentifiedImageError:
         print(f"photo2avatar build: {args.image} is not an image file", file=sys.stderr)
         return 1
@@ -211,7 +211,7 @@ def cmd_view(args: argparse.Namespace) -> int:
     from .view import serve, url_of
 
     try:
-        httpd = serve(args.folder, port=args.port, open_browser=not args.no_browser)
+        httpd = serve(args.folder, args.port, args.listen, open_browser=not args.no_browser)
     except (FileNotFoundError, OSError) as e:
         print(f"photo2avatar view: {e}", file=sys.stderr)
         return 1
@@ -253,6 +253,8 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--steps", type=int, default=50, help="diffusion steps (default: 50)")
     b.add_argument("--faces", type=int, default=60000, help="triangles in the final mesh (default: 60000)")
     b.add_argument("--texture", type=int, default=2048, help="texture size in pixels (default: 2048)")
+    b.add_argument("--face", metavar="PHOTO",
+                   help="a closer or better lit photo of the same person: the face is taken from it")
     b.add_argument("--light", type=float, default=1.0,
                    help="make the colours this much brighter, for a photo taken in the shade (e.g. 2; default: 1)")
     b.add_argument("--pose", choices=["auto", "keep", "free"], default="auto",
@@ -275,6 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("view", help="open the local web viewer for a built avatar")
     v.add_argument("folder", help="a build output folder, e.g. out/selfie")
     v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--listen", default="127.0.0.1", metavar="ADDRESS", help="0.0.0.0 inside a container")
     v.add_argument("--no-browser", action="store_true", help="only print the address")
     v.set_defaults(func=cmd_view)
 

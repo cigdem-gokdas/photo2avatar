@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+.venv
+**/__pycache__
+**/node_modules
+.pytest_cache
+.ruff_cache
+out
+tests
+docs
+examples
+notebooks

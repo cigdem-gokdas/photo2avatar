@@ -13,6 +13,9 @@ needs get tracks: the player keeps the rest going underneath (idle, eyes, the ot
     shake (1.5 s)     no: the head turns side to side
     ok    (3 s)       full body: the right hand up, thumb and index finger in a ring
     handup, thumbsup, shrug, namaste  (3 s)   full body: held gestures
+    walk  (1 s loop)  full body: one stride on the spot; the planted foot goes back evenly, so a player that moves the
+                      avatar at the foot's speed sees no sliding
+    tap   (1.7 s)     full body: the right index finger touches something in front of the shoulder
 """
 
 import math
@@ -452,6 +455,94 @@ def namaste(rig, down=None):
     return _held(rig, "namaste", solve(rig, t), solve(rig, half), down)
 
 
+STANCE = 0.6              # share of the stride a foot is on the floor
+STRIDE = 0.52             # of the leg's length: how far the foot goes back meanwhile
+
+
+def _leg(hip, knee, ankle, to) -> tuple:
+    """Turns of thigh and shin about the x axis that bring the ankle to a point, the knee bending to the front."""
+    a, b, v = knee - hip, ankle - knee, to - hip
+    la, lb = math.hypot(a.y, a.z), math.hypot(b.y, b.z)
+    d = min(math.hypot(v.y, v.z), 0.999 * (la + lb))
+    inner = math.acos(max(-1.0, min(1.0, (la * la + d * d - lb * lb) / (2 * la * d))))
+    outer = math.acos(max(-1.0, min(1.0, (lb * lb + d * d - la * la) / (2 * lb * d))))
+
+    def angle(p):                                  # of a direction, 0 straight down, growing to the back
+        return math.atan2(p.y, -p.z)
+
+    return angle(v) - inner - angle(a), angle(v) + outer - angle(b)
+
+
+def walk(rig, down=None):
+    """One stride on the spot, the left foot first on the floor. The arms swing against the legs."""
+    b, n = rig.data.bones, FPS
+    if not all(s + k in b for s in ("Left", "Right") for k in ("UpLeg", "Leg", "Foot", "ToeBase")):
+        return None
+    hang = arms_down(rig)
+    to_local = b["Hips"].matrix_local.to_3x3().inverted()
+    leg = b["LeftUpLeg"].head_local.z - b["LeftFoot"].head_local.z
+    reach = STRIDE * leg / 2
+    frames = {}
+    for f in range(0, n + 1, 2):
+        t, swing = {}, math.cos(2 * math.pi * f / n)                     # 1: the left foot is in front
+        low = -0.03 * leg - 0.012 * leg * math.cos(4 * math.pi * f / n)  # lowest when both feet are down
+        for side, shift in (("Left", 0.0), ("Right", 0.5)):
+            u = (f / n + shift) % 1.0
+            if u < STANCE:
+                k = u / STANCE
+                y, up = -reach + 2 * reach * k, 0.0
+                toe = -0.22 * max(0.0, 1 - k / 0.18) + 0.5 * max(0.0, (k - 0.7) / 0.3) ** 2  # heel first, off the toes
+            else:
+                k = (u - STANCE) / (1 - STANCE)
+                y, up = reach - 2 * reach * (k * k * (3 - 2 * k)), 0.07 * leg * math.sin(math.pi * k)
+                toe = 0.5 * (1 - k) ** 2 - 0.22 * k ** 2
+            hip, knee, foot = (b[side + p].head_local for p in ("UpLeg", "Leg", "Foot"))
+            ball = (b[side + "ToeBase"].head_local - foot) if toe > 0 else Vector((0, 0.05, 0))    # what stays down
+            lift = ball - _rx(toe) @ ball
+            to = foot + Vector((0, y + lift.y, up + lift.z - low))
+            thigh, shin = _leg(hip, knee, foot, to)
+            t |= {side + k: ("rot", _rx(a)) for k, a in (("UpLeg", thigh), ("Leg", shin), ("Foot", toe))}
+            back = (swing if side == "Left" else -swing) * 0.32          # an arm goes back when its leg is in front
+            for k, extra in (("Arm", 0.0), ("ForeArm", -0.18), ("Hand", -0.18)):
+                if side + k in hang:
+                    _, d, across = hang[side + k]
+                    R = _rx(back + extra)
+                    t[side + k] = ("aim", R @ d, R @ across if across else None)
+        for name, a in (("Spine1", 0.05), ("Spine2", 0.09), ("Neck", 0.03), ("Head", 0.0)):
+            if name in b:                                                # the chest turns with the arms
+                t[name] = ("rot", _rz(-a * swing))
+        pose = solve(rig, t)
+        pose["loc:Hips"] = to_local @ Vector((0.0, 0.0, low))
+        frames[f] = pose
+    return _key(rig, "walk", frames)
+
+
+def tap(rig, down=None):
+    """The right index finger touches something in front of the shoulder and comes back."""
+    b, medial = rig.data.bones, Vector((1.0, 0.0, 0.0))
+    if "RightHandIndex1" not in b or "RightHandMiddle4" not in b:
+        return None
+    sh = b["RightArm"].head_local
+    arm = (b["RightForeArm"].head_local - sh).length + (b["RightHand"].head_local - b["RightForeArm"].head_local).length
+    fist, sign, ahead = _fist(rig, "Right"), _curl_sign(rig, "Right"), Vector((0.08, -1.0, 0.05))
+
+    def reach(share):
+        to = sh + Vector((0.12, -1.0, -0.06)).normalized() * share * arm
+        up, fore = _reach(rig, "Right", to, Vector((-0.5, 0.0, -1.0)))
+        t = {"RightArm": ("aim", up, None), "RightForeArm": ("aim", fore, medial), "RightHand": ("aim", ahead, medial)}
+        t |= _fingers(rig, "Right", sign, fist | {"Index": (0.05, 0.05, 0.03)})
+        return solve(rig, t)
+
+    near, far = reach(0.72), reach(0.92)
+    down = down or {}
+    rest = {k: down.get(k, Quaternion()) for k in near}
+    still = {k: q for k, q in down.items() if k not in near}
+    half = rest | half_raised(rig)
+    return _key(rig, "tap", {0: rest | _hang(still, 0), 7: half | _hang(still, 0.4), 14: near | _hang(still, 1),
+                             18: far | _hang(still, 1), 22: far | _hang(still, 0.9), 27: near | _hang(still, 0.6),
+                             34: half | _hang(still, 0.3), 42: rest | _hang(still, 0)})
+
+
 def ok_sign(rig, down=None):
     """Full body: the right hand up in front of the shoulder, palm forward, thumb and index finger in a ring,
     the other fingers up. Finger bend directions and the thumb's reach are solved on this rig: the curl that
@@ -592,6 +683,6 @@ def add_motions(rig, full: bool) -> list[str]:
         made += [wave(rig, down).name, turn(rig, down).name]
         ok = ok_sign(rig, down)
         made += [ok.name] if ok else []
-        made += [a.name for a in (f(rig, down) for f in (hand_up, thumbs_up, shrug, namaste)) if a]
+        made += [a.name for a in (f(rig, down) for f in (hand_up, thumbs_up, shrug, namaste, walk, tap)) if a]
     _rest(rig)
     return made

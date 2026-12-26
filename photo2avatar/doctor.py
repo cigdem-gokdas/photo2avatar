@@ -128,30 +128,6 @@ def check_backends(vram_mib: int | None) -> Check:
     return Check("Local backends", OK if default_ok else WARN, "; ".join(parts), hint)
 
 
-def find_nvcc() -> str | None:
-    cands = []
-    if home := os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH"):
-        cands.append(os.path.join(home, "bin", "nvcc"))
-    if p := shutil.which("nvcc"):
-        cands.append(p)
-    cands += sorted(glob.glob("/usr/local/cuda*/bin/nvcc"), reverse=True)
-    return next((c for c in cands if os.access(c, os.X_OK)), None)
-
-
-def check_cuda_toolkit(runner: Runner = run) -> Check:
-    nvcc = find_nvcc()
-    out = runner([nvcc, "--version"]) if nvcc else None
-    if not out:
-        return Check("CUDA toolkit", WARN, "nvcc not found",
-                     "Some backends compile CUDA extensions on install. Install the CUDA toolkit "
-                     "(on WSL use NVIDIA's wsl-ubuntu repository, which does not touch the driver) and set CUDA_HOME.")
-    v = parse_version(out, "release ")
-    ver = ".".join(map(str, v)) if v else "?"
-    on_path = shutil.which("nvcc") is not None
-    return Check("CUDA toolkit", OK, f"{ver} ({nvcc})",
-                 "" if on_path else "nvcc is not on PATH; set CUDA_HOME and add $CUDA_HOME/bin to PATH.")
-
-
 def check_torch() -> Check:
     if importlib.util.find_spec("torch") is None:
         return Check("PyTorch", WARN, "not installed in this environment",
@@ -167,11 +143,10 @@ def check_torch() -> Check:
 
 
 def check_triposg() -> Check:
-    missing = [m for m in ("torch", "transformers", "diso", "trimesh") if importlib.util.find_spec(m) is None]
+    missing = [m for m in ("torch", "transformers", "skimage", "trimesh") if importlib.util.find_spec(m) is None]
     if missing:
         return Check("TripoSG", WARN, f"packages missing: {', '.join(missing)}",
-                     "Install the backend: `uv sync --extra triposg` in a clone (needs the CUDA toolkit to "
-                     "compile diso).")
+                     "Install the backend: `uv sync --extra triposg` in a clone.")
     from .backends import triposg
 
     mark = triposg.weights_dir() / ".complete"
@@ -351,7 +326,7 @@ def run_checks(runner: Runner = run) -> list[Check]:
     gpu, vram = check_gpu(runner)
     blender, bver = check_blender(runner)
     return [
-        check_python(), gpu, check_backends(vram), check_cuda_toolkit(runner), check_torch(), check_triposg(),
+        check_python(), gpu, check_backends(vram), check_torch(), check_triposg(),
         check_head(), check_onnx_gpu(),
         check_gles(),
         blender, check_mpfb(bver), check_node(runner), check_ffmpeg(runner), check_disk(), check_ram(),

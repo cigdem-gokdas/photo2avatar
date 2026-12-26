@@ -16,7 +16,7 @@ of this plugin do the work; this page is the playbook.
    path, ask for one. Do not use photos of other people without the user saying they may.
 2. **Machine**: on the first use call `check_setup`.
    - "not installed yet": call `install` (clones the project into the plugin's data folder and runs
-     `uv sync`; needs `uv`, `git` and the CUDA toolkit with `nvcc`; takes several minutes). Then
+     `uv sync`; needs `uv` and `git`; takes several minutes). Then
      `check_setup` again.
    - For each `[fail]` line, tell the user the `fix:` line. Blender 4.2+ with the MPFB extension and its
      CC0 asset packs, and an NVIDIA GPU with 8 GB, are required for a local build. Node.js is optional
@@ -53,6 +53,7 @@ the EU, the UK or South Korea: say so before using it.
 - Lighting in the photo ends up in the texture; even, soft light gives the best skin.
 - A head-to-toe photo gives a full body with moving arms, hands and legs. Where an arm or a leg touches something,
   the photo's pose is kept and only face, head and trunk move; `pose="free"` moves the limbs, at the risk of tears.
-  A face in the shade: `light=2`. For a better likeness from the side, offer `photo2avatar setup-head` once
+  A face in the shade: `light=2`. A small or badly lit face in a full-body photo: ask for a closer photo of the same
+  person and pass it as `face_path`. For a better likeness from the side, offer `photo2avatar setup-head` once
   (about 5 GB of disk): it fits a head to the photo, and builds use it by themselves from then on. In a bust the arms are part of the
   clothes and do not move; the face, eyes, jaw, head and neck do.

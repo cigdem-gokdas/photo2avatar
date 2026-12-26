@@ -196,10 +196,16 @@ def face_light(img: Image.Image, landmarks: np.ndarray) -> float:
     return float(np.median(((a + 0.055) / 1.055) ** 2.4 @ [0.2126, 0.7152, 0.0722]))
 
 
-def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, light: float = 1.0) -> PrepResult:
-    """`light`: how much brighter than the photo the avatar's colours are (see relight)."""
+def prepare(image: str | Path, out_dir: str | Path, out_size: int = OUT_SIZE, light: float = 1.0,
+            face_photo: str | Path | None = None) -> PrepResult:
+    """`light`: how much brighter than the photo the avatar's colours are (see relight). `face_photo`: another photo of
+    the same person that shows the face better."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if face_photo is not None:
+        from .borrow import borrow_face
+
+        image = borrow_face(image, face_photo, out / "with_face.png")
     img = load_image(image)
     warnings: list[str] = []
 

@@ -28,3 +28,22 @@ def test_prepare_example(tmp_path, name, roll, objects):
     assert len(lm) == 478
     right_iris, left_iris = lm[468], lm[473]
     assert abs(right_iris[1] - left_iris[1]) < 3         # eyes level in the output
+
+
+def test_the_face_can_come_from_another_photo(tmp_path):
+    """The same photo, made dark, gets its light back on the face from the good one; the hair stays its own."""
+    import numpy as np
+
+    from photo2avatar.prep.borrow import borrow_face
+    from photo2avatar.prep.face import detect_face
+
+    good = Image.open(ROOT / "examples" / "inputs" / "ayla.jpg").convert("RGB")
+    dark = tmp_path / "dark.png"
+    good.point(lambda v: v * 0.55).save(dark)
+    made = Image.open(borrow_face(dark, ROOT / "examples" / "inputs" / "ayla.jpg", tmp_path / "out.png"))
+    assert made.size == good.size
+    lm = detect_face(good).landmarks
+    x, y = lm[[50, 280, 9, 195], :2].round().astype(int).T
+    a, b = np.asarray(good, float)[y, x], np.asarray(made, float)[y, x]
+    assert np.abs(a - b).max() < 12
+    assert np.abs(detect_face(made).landmarks[:, :2] - lm[:, :2]).max() < 0.03 * np.ptp(lm[:, 0])

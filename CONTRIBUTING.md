@@ -9,7 +9,7 @@ uv sync --extra triposg --extra hf
 uv run photo2avatar doctor
 ```
 
-`doctor` checks the GPU, CUDA toolkit, PyTorch, Blender with MPFB, Node.js, ffmpeg, disk and RAM, and the TripoSG weights, and says how to fix what is missing.
+`doctor` checks the GPU, PyTorch, Blender with MPFB, Node.js, ffmpeg, disk and RAM, and the TripoSG weights, and says how to fix what is missing.
 Blender (with MPFB) is needed for the rig and bake steps; it is always run headless.
 
 ## Checks
@@ -21,7 +21,7 @@ uv run pytest -q
 
 Some tests need more than the default install:
 
-- `tests/test_tsg.py`: the surface-extraction tests need CUDA (`diso`) and are skipped without it.
+- `tests/test_tsg.py`: the surface-extraction tests need CUDA and are skipped without it.
 - `tests/test_prep_e2e.py`: skipped until the prep models are downloaded (run `photo2avatar prep` once).
 - `tests/test_triposg.py`, `tests/test_cli.py`, `tests/test_orient.py`: skipped if `torch` or `trimesh` is not installed.
 

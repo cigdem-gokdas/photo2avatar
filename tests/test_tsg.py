@@ -63,7 +63,7 @@ def test_self_attention_head_layout():
         assert torch.allclose(a(x), ref, atol=1e-5)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="diso needs CUDA")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_extract_sphere():
     import numpy as np
 
@@ -83,7 +83,7 @@ def test_extract_sphere():
     assert len(f) > 1000 and abs(r.mean() - 0.5) < 0.01
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="diso needs CUDA")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_extract_thin_shell_between_coarse_samples():
     """A 0.08 thick slab between two planes of a 9^3 grid (x = 0.126, 0.377) must still come out."""
     import numpy as np

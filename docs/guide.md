@@ -12,6 +12,8 @@
    - Bust: head and shoulders, the face at least 300 px wide.
    - Even light. Hard sun or a strong lamp from one side stays in the texture. A face in the shade comes out dark:
      `--light 2` makes the colours brighter.
+   - A full-body photo shows the face small. `--face closer.jpg` takes it from a second photo of the same person,
+     facing the camera the same way; hair, clothes and body stay the first one's.
 3. **Check the cut-out first** (about 20 seconds):
    ```bash
    uv run photo2avatar prep me.jpg          # -> out/me/prep/preview.jpg, and warnings about the photo
@@ -35,11 +37,11 @@
 Your photo stays on your computer (unless you choose `--where hf`), and `out/` is not tracked by git.
 
 ## Install
-Linux with an NVIDIA GPU, the CUDA toolkit (`nvcc`, to compile `diso`) and [uv](https://docs.astral.sh/uv/):
+Linux with an NVIDIA GPU and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/cigdem-gokdas/photo2avatar && cd photo2avatar
-uv sync --extra triposg            # torch, transformers, diso ... ; TripoSG weights (MIT) come on first run
+uv sync --extra triposg            # torch, transformers ... ; TripoSG weights (MIT) come on first run
 uv run photo2avatar doctor
 ```
 
@@ -56,7 +58,7 @@ step [GNM](https://github.com/google/GNM) (Google, code and weights Apache-2.0) 
 environment of its own: 2 minutes more per build on the CPU, 6 GB of RAM. Builds use it by themselves once it is
 there (`--head auto|gnm|template`), and fall back to the typical head if it does not fit.
 
-`doctor` checks the GPU and which backends fit in its VRAM, the CUDA toolkit, PyTorch, Blender 4.2+,
+`doctor` checks the GPU and which backends fit in its VRAM, PyTorch, Blender 4.2+,
 ONNX Runtime on CUDA, the MPFB extension with its CC0 asset packs, Node.js, ffmpeg, free disk space and RAM, and says how to fix
 anything that is missing.
 

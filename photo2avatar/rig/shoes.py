@@ -17,6 +17,7 @@ SHOE_ASSET = "shoes05"          # MPFB CC0 white sneaker: a neutral texture to t
 SHOES, BODY_SKIN = 5, 2         # parts.png labels
 FEET_ZONE = 0.05                # the feet: this share of the person's height above their lowest pixel
 MIN_SHOE_PX = 60
+FEW_SHOES = 0.1                 # of the feet's pixels: fewer labelled as shoes is a wrong label
 SOCK_UV = (0.74, 0.2)           # the asset's sock: faces with every u above / v below these
 # the base mesh's left foot (x > 0) below 0.72 dm above its sole: bounding box in decimetres, measured on
 # MakeHuman's hm08 base.obj (the mesh the asset was made on); the right foot mirrors it
@@ -27,9 +28,10 @@ DM = 0.1                        # MakeHuman units (decimetres) -> metres
 DETAIL = 0.3                    # how much of the asset's own light/dark pattern stays (1 = all)
 
 
-def shoe_colour(rgba: np.ndarray, parts: np.ndarray) -> np.ndarray | None:
+def shoe_colour(rgba: np.ndarray, parts: np.ndarray, pose: dict | None = None) -> np.ndarray | None:
     """Median sRGB colour of the shoes at the bottom of the photo's person, or None when the feet are bare
-    (more skin than shoe there) or no shoes show (feet cut off, hidden under a dress)."""
+    (more skin than shoe there) or no shoes show (feet cut off, hidden under a dress). Boots and shoes in the
+    trousers' colour are often labelled as clothes: where `pose` sees a foot, they count as shoes."""
     ok = rgba[..., 3] > 0.9
     rows = np.nonzero(ok.any(1))[0]
     if not len(rows):
@@ -38,6 +40,9 @@ def shoe_colour(rgba: np.ndarray, parts: np.ndarray) -> np.ndarray | None:
     zone = ok.copy()
     zone[: int(y1 - FEET_ZONE * (y1 - y0))] = False
     shoe, skin = zone & (parts == SHOES), zone & (parts == BODY_SKIN)
+    foot = pose and any(pose[f"{s}_foot_index"][2] > 0.5 for s in ("left", "right"))
+    if foot and shoe.sum() < max(MIN_SHOE_PX, FEW_SHOES * zone.sum()):
+        shoe = zone & (parts != BODY_SKIN)
     if shoe.sum() < MIN_SHOE_PX or skin.sum() > shoe.sum():
         return None
     return np.median(rgba[shoe][:, :3], 0)

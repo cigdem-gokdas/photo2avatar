@@ -37,6 +37,10 @@ p.mood("happy");  p.view("upper");              // neutral happy sad angry surpr
   turned to the camera, little nods while talking.
 - **Layers**: rest pose, idle loop, motions fading in and out, then the head's own turns, so a wave can start in
   the middle of a sentence or of another motion.
+- **Walking**: `await p.walkTo(x, z, { face, pace })` goes to a point on the floor (metres) on feet that do not slide and
+  turns to `face`; `await p.tap(point)` lifts the hand and touches a point in space with the index finger;
+  `p.focus = point` looks there instead of at the camera. Points are `THREE.Vector3`; the
+  avatar has to be a full body with free limbs.
 - `new Player(el, { manual: true, seed: 7 })` runs only when you call `tick(seconds)` and repeats exactly: that is
   how the checks and the pictures here are made.
 
@@ -47,7 +51,8 @@ Bone and shape names follow common conventions, so the file also works in other 
 
 Every avatar carries its own animations inside the GLB, made in Blender for that avatar's proportions: `idle`
 (breathing and a slight sway), `nod` (yes) and `shake` (no) for all, and for full bodies `wave`, `turn` (a full turn
-in place on small steps, pivoting on the planted foot), `ok`, `handup`, `thumbsup`, `shrug` and `namaste`. Poses are
+in place on small steps, pivoting on the planted foot), `ok`, `handup`, `thumbsup`, `shrug`, `namaste`, `tap` (the index finger touches
+something) and `walk` (one stride on the spot, a loop). Poses are
 given as directions in space and solved on each avatar's own bones: where the wrists have to be so that the palms
 meet in front of this chest, which way this hand's fingers curl. They are ordinary glTF animations, so three.js
 (`AnimationMixer`), model-viewer, Blender or a game engine play them as they are; only the bones a motion needs are

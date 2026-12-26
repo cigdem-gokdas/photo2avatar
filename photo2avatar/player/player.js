@@ -6,6 +6,7 @@
 //   await p.load("avatar.glb");
 //   p.say("Merhaba!", { lang: "tr" });     // the browser's voice; or { audio: AudioBuffer }
 //   p.play("wave");  p.view("full");  p.mood("happy");
+//   await p.walkTo(1, 0.5);  await p.tap(point);     // full bodies: go there, touch something
 //
 // The avatar moves in layers, each frame from the bottom up: the rest pose, the looping "idle" clip, motions
 // fading in and out over it, then the head's own small turns. A motion touches only the bones it has tracks for.
@@ -29,6 +30,9 @@ export const MOODS = {
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const RAD = Math.PI / 180;
+const TOUCH = 0.45;                                           // share of the tap at which the finger is there
+const TURN = 5;                                               // rad/s, turning while walking
+const turned = a => Math.atan2(Math.sin(a), Math.cos(a));     // the short way round
 
 /** A small repeatable random source: the same seed gives the same blinks (for recordings and tests). */
 function dice(seed) {
@@ -131,6 +135,10 @@ export class Player {
     this.keys = new Set(this.meshes.flatMap(m => Object.keys(m.morphTargetDictionary)));
     this.clips = Object.fromEntries(gltf.animations.map(c => [c.name, new Motion(c, root)]));
     this.motions = Object.keys(this.clips).filter(n => n !== "idle");
+    this.trip?.done(false);
+    this.trip = null;
+    this.focus = null;                                       // a point to look at instead of the camera
+    this.stride = { t: 0, weight: 0, speed: 0, pace: 1 };
     this.active = [];
     root.updateMatrixWorld(true);
     const at = n => this.bones[n]?.getWorldPosition(new THREE.Vector3());
@@ -146,6 +154,8 @@ export class Player {
     this.nextBlink = this.time + 1.5;
     this.gaze = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, next: 0, head: [0, 0] };
     this.view(this.full ? "full" : "head", 0);
+    this.headTurn();                                         // remembers how the head stands before anybody walks
+    if (this.clips.walk) this.stride.speed = this.footSpeed(this.clips.walk);
     this.pose(0);
     return this;
   }
@@ -166,6 +176,7 @@ export class Player {
     const f = this.bones.LeftFoot?.getWorldPosition(new THREE.Vector3()), h = this.size.hips;
     m.position.set(h?.x ?? 0, this.size.box.min.y + 0.002, (f?.z ?? 0) + 0.05);
     m.visible = this.full;
+    m.userData.at = m.position.clone();
     return m;
   }
 
@@ -209,8 +220,93 @@ export class Player {
     return true;
   }
 
-  /** Stop motions and speech. */
+  /** Metres per second at which the planted foot of the walk goes back: the pace that does not slide. */
+  footSpeed(walk) {
+    const z = [0.15, 0.4].map(k => {
+      walk.apply(k * walk.duration, 1);
+      this.avatar.updateMatrixWorld(true);
+      return this.bones.LeftFoot.getWorldPosition(new THREE.Vector3()).z;
+    });
+    return (z[0] - z[1]) / (0.25 * walk.duration);
+  }
+
+  /** Walk to (x, z) on the floor, then turn: `face` is a heading in radians (0 looks along +z), null keeps the last one;
+   *  `pace` 1.5 is half as fast again.
+   *  Resolves to true on arrival, to false if another walk or stop() came first. A file without "walk" jumps there. */
+  walkTo(x, z, { face = 0, pace = 1 } = {}) {
+    this.trip?.done(false);
+    this.trip = null;
+    if (!this.clips?.walk) {
+      this.avatar.position.set(x, this.avatar.position.y, z);
+      if (face !== null) this.avatar.rotation.y = face;
+      this.follow();
+      return Promise.resolve(true);
+    }
+    return new Promise(done => { this.trip = { x, z, face, pace, done }; });
+  }
+
+  /** Touch a point (THREE.Vector3) with the right index finger; without one, whatever is in front of the shoulder.
+   *  Resolves at the touch, to false for a file without "tap". */
+  tap(point = null) {
+    if (!this.play("tap")) return Promise.resolve(false);
+    const a = this.active[this.active.length - 1];
+    a.point = point;
+    return new Promise(done => { a.touch = done; });
+  }
+
+  /** One step of the way. The walk's weight is also its pace, so the feet stay where they are put. */
+  travel(dt) {
+    const s = this.stride, p = this.avatar.position, trip = this.trip;
+    let want = 0, turn = 0;
+    if (trip) {
+      s.pace = trip.pace;
+      const dx = trip.x - p.x, dz = trip.z - p.z, far = Math.hypot(dx, dz);
+      if (!trip.there && far > 0.03) {
+        const off = turned(Math.atan2(dx, dz) - this.avatar.rotation.y);
+        turn = off;
+        want = Math.abs(off) > 1.2 ? 0.35 : clamp(far / (0.35 * s.speed), 0.3, 1);
+        const step = Math.min(far, s.speed * smooth(s.weight) * s.pace * dt * Math.max(0, Math.cos(off)));
+        p.x += dx / far * step;
+        p.z += dz / far * step;
+      } else {
+        trip.there = true;
+        turn = trip.face === null ? 0 : turned(trip.face - this.avatar.rotation.y);
+        want = Math.abs(turn) > 0.25 ? 0.35 : 0;              // small steps while turning on the spot
+        if (Math.abs(turn) < 0.02) { this.trip = null; trip.done(true); }
+      }
+      this.avatar.rotation.y += clamp(turn * 8 * dt, -TURN * dt, TURN * dt);
+      this.follow();
+    }
+    s.weight += clamp(want - s.weight, -dt / 0.25, dt / 0.25);
+    if (s.weight > 0) {
+      s.t = (s.t + dt * s.pace) % this.clips.walk.duration;
+      this.clips.walk.apply(s.t, smooth(s.weight));
+    } else s.t = 0;
+  }
+
+  /** The shadow goes where the avatar goes. */
+  follow() {
+    this.shadow.position.copy(this.shadow.userData.at).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.avatar.rotation.y)
+      .add(this.avatar.position);
+  }
+
+  /** Turn the arm so that the finger of a tap points at its point. */
+  point(at, weight) {
+    const arm = this.bones.RightArm, tip = this.bones.RightHandIndex4;
+    if (!arm || !tip) return;
+    this.avatar.updateMatrixWorld(true);
+    const from = arm.getWorldPosition(new THREE.Vector3());
+    const now = tip.getWorldPosition(new THREE.Vector3()).sub(from).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(now, at.clone().sub(from).normalize());
+    const parent = arm.parent.getWorldQuaternion(new THREE.Quaternion());
+    q.premultiply(parent.clone().invert()).multiply(parent);
+    arm.quaternion.premultiply(new THREE.Quaternion().slerp(q, weight));
+  }
+
+  /** Stop motions, walking and speech. */
   stop() {
+    this.trip?.done(false);
+    this.trip = null;
     for (const a of this.active) a.leave ??= a.t;
     this.hush();
   }
@@ -322,11 +418,14 @@ export class Player {
     for (const [bone, q, p] of this.rest) { bone.quaternion.copy(q); bone.position.copy(p); }
     const idle = this.clips.idle;
     if (idle) idle.apply(this.time % idle.duration, 1);
+    if (this.clips.walk) this.travel(dt);
     for (const a of this.active) {
       a.t += dt;
       const end = a.motion.duration, out = a.leave === null ? (end - a.t) / FADE : 1 - (a.t - a.leave) / FADE;
       a.weight = smooth(a.t / FADE) * smooth(out);
       if (a.weight > 0) a.motion.apply(Math.min(a.t, end), a.weight);
+      if (a.point) this.point(a.point, a.weight * smooth((a.t - 0.2) / 0.3) * smooth((end - 0.2 - a.t) / 0.4));
+      if (a.touch && (a.leave !== null || a.t > TOUCH * end)) { a.touch(a.leave === null); a.touch = null; }
     }
     this.active = this.active.filter(a => a.t < a.motion.duration && (a.leave === null || a.t - a.leave < FADE));
   }
@@ -387,7 +486,7 @@ export class Player {
     this.avatar.updateMatrixWorld(true);
     // where the head looks, from the bones (its rest pose looks along +z)
     const q = this.headTurn(), from = this.eyePoint();
-    const to = this.camera.position.clone().sub(from).applyQuaternion(q.clone().invert());
+    const to = (this.focus ?? this.camera.position).clone().sub(from).applyQuaternion(q.clone().invert());
     let yaw = Math.atan2(to.x, to.z) / RAD, pitch = Math.atan2(to.y, Math.hypot(to.x, to.z)) / RAD;
     if (Math.abs(yaw) > 55 || Math.abs(pitch) > 40) yaw = pitch = 0;                     // behind it: look ahead
     if (this.time >= g.next) {
