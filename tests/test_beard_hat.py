@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from photo2avatar.post.beard import CHEEKS, CHIN, LIPS, NOSE_TIP, beard_mask, bristles, grown
-from photo2avatar.post.texture import behind_face
+from photo2avatar.post.texture import bald, behind_face
 from photo2avatar.prep.mask import ACCESSORIES, HAIR, hat_as_hair
 
 SKIN = np.array([0.80, 0.58, 0.47])
@@ -79,3 +79,27 @@ def test_a_temple_is_skin_and_the_brim_behind_the_ear_is_not():
     known = np.arange(1200) < 400
     just, far = behind_face(V, V[:, :2] * 1000, known, np.ones(1200, bool))
     assert just[400:800].all() and far[800:].all() and not (just | far)[:400].any()
+
+
+def test_rosy_cheeks_are_no_beard():
+    a, parts, marks = face()
+    a[100:165, :, :3] += [0.06, -0.08, -0.06]
+    assert beard_mask(a, parts, marks) is None
+
+
+def test_glasses_under_a_brim_stay_glasses():
+    labels = np.zeros((200, 200), np.uint8)
+    labels[60:120, 70:130] = 3
+    labels[20:70, 65:135] = labels[70:90, 75:80] = labels[80:90, 75:125] = ACCESSORIES
+    out, on = hat_as_hair(labels, labels > 0, (70, 60, 130, 120))
+    assert on and (out[80:90, 80:125] == ACCESSORIES).all() and (out[25:55, 70:130] == HAIR).all()
+
+
+def test_a_bare_crown_with_hair_at_the_sides():
+    y, x = np.mgrid[:200, :200]
+    alpha = (((x - 100) / 60) ** 2 + ((y - 100) / 80) ** 2 < 1).astype(float)
+    parts = np.where(alpha > 0, 3, 0)
+    parts[(alpha > 0) & (np.abs(x - 100) > 45)] = HAIR
+    assert bald(parts, alpha)
+    parts[(alpha > 0) & (y < 60)] = HAIR
+    assert not bald(parts, alpha)

@@ -145,7 +145,7 @@ def bare_ears(shell: trimesh.Trimesh, share: np.ndarray, L: np.ndarray) -> np.nd
     for ear in L[[EAR_L, EAR_R]]:
         out = (V[:, 0] - middle) / (ear[0] - middle)
         near = (out > 0.95) & (np.abs(V[:, 1] - ear[1]) < 0.035) & (np.abs(V[:, 2] - ear[2] + 0.015) < 0.025)
-        whole = near | ((out > 1.1) & (np.abs(V[:, 1] - ear[1]) < 0.045) & (np.abs(V[:, 2] - ear[2] + 0.025) < 0.035))
+        whole = near | ((out > 1.0) & (np.abs(V[:, 1] - ear[1]) < 0.045) & (np.abs(V[:, 2] - ear[2] + 0.025) < 0.035))
         f = near[F].all(1)
         if f.any() and np.average(share[F[f]].mean(1), weights=shell.area_faces[f]) < 0.5:
             share[whole] = 0.0

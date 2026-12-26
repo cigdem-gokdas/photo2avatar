@@ -137,6 +137,8 @@ def unload() -> None:
     global _NET
     if _NET is None:
         return
+    import contextlib
+    import ctypes
     import gc
 
     import torch
@@ -144,6 +146,8 @@ def unload() -> None:
     _NET = None
     gc.collect()
     torch.cuda.empty_cache()
+    with contextlib.suppress(OSError, AttributeError):       # glibc keeps freed gigabytes to itself unless asked
+        ctypes.CDLL(None).malloc_trim(0)
 
 
 def generate(person_png: str | Path, out_dir: str | Path, seed: int = 42, steps: int = 50,

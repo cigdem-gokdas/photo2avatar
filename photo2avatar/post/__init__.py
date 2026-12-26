@@ -122,7 +122,7 @@ def postprocess(raw_glb: str | Path, prep_dir: str | Path, out_dir: str | Path, 
         raw = landmarks_3d(c.mesh, geo.landmarks[:, :2], proj)
         V = reshape_face(c.mesh.vertices, warp, raw,
                          np.array(face_meta["landmarks"], float), head, F, PERSONAL if own.exists() else HUMAN)
-        V = match_outline(V, F, proj, rgba[..., 3] / np.iinfo(np.uint8).max, lm_px)
+        V = match_outline(V, F, proj, rgba[..., 3], lm_px)
         front = inside_face(proj.px(V), lm_px) & (V[:, 2] > np.nanmin(raw[:468, 2]) - 0.02)
         c.mesh = trimesh.Trimesh(unfold(c.mesh.vertices, V, F, front), F, process=False)
         c.mesh, crown = round_crown(c.mesh, landmarks_3d(c.mesh, lm_px, proj), tpl)

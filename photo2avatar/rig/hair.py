@@ -71,10 +71,17 @@ def true_share(V: np.ndarray, F: np.ndarray, colour: np.ndarray, share: np.ndarr
     inv = np.unique(np.round(V, 6), axis=0, return_inverse=True)[1].ravel()
     V, F, colour, share, inside = weld(V, F, colour, share, inside.astype(float))
     if (share > 0.9).sum() > 50:
-        c = np.log(colour + 0.03)
-        own, skin = np.median(c[share > 0.9], 0), np.log(skin + 0.03)
+        c, skin = np.log(colour + 0.03), np.log(skin + 0.03)
+        # the hair's own colour height by height: roots are often darker than the ends
+        sure = share > 0.9
+        y = V[sure, 1]
+        at = np.unique(np.quantile(y, np.linspace(0, 1, 1 + min(8, len(y) // 25))))
+        band = np.digitize(y, at[1:-1])
+        some = np.unique(band)
+        mids = np.array([np.median(c[sure][band == k], 0) for k in some])
+        own = np.stack([np.interp(V[:, 1], [np.median(y[band == k]) for k in some], m) for m in mids.T], 1)
         a, b = np.linalg.norm(c - own, axis=1), np.linalg.norm(c - skin, axis=1)
-        apart = sstep(0.8, 1.6, np.linalg.norm(own - skin))          # dark hair on dark skin: colour cannot tell
+        apart = sstep(0.8, 1.6, np.linalg.norm(own - skin, axis=1))   # dark hair on dark skin: colour cannot tell
         share = share * (1 - apart * sstep(0.35, 0.6, a / (a + b + 1e-9)))
     m = trimesh.Trimesh(V, F, process=False)
     share = share * (1 - sstep(0.45, 0.65, np.asarray(m.vertex_normals)[:, 1]) * sstep(0.02, 0.05, chin - V[:, 1]))

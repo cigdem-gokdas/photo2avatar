@@ -70,6 +70,16 @@ def test_a_shoulder_in_the_hairs_colour_is_no_hair():
     assert share[up > 0.7].max() == 0 and share[(up > -0.3) & (up < 0.4)].min() == 1
 
 
+def test_light_ends_of_dark_hair_are_hair():
+    m = ball()
+    V = np.asarray(m.vertices)
+    share = (V[:, 2] < 0.03).astype(float)
+    ends = np.array([0.62, 0.46, 0.32])
+    colour = np.where(share[:, None] > 0, HAIR + (ends - HAIR) * ((1.64 - V[:, 1:2]) / 0.08).clip(0, 1), SKIN)
+    kept = true_share(V, m.faces, colour, share, SKIN, 1.4, np.zeros(len(share), bool))
+    assert kept[(share > 0) & (V[:, 2] < 0.02)].min() > 0.5 and kept[share == 0].max() == 0
+
+
 def test_no_hair_is_no_volume():
     m, share = statue()
     assert volume(m.vertices, m.faces, np.tile(SKIN, (len(share), 1)), 0 * share) is None

@@ -399,6 +399,19 @@ def behind_face(V: np.ndarray, uv: np.ndarray, known: np.ndarray, face: np.ndarr
     return just, far
 
 
+def bald(parts: np.ndarray, alpha: np.ndarray) -> bool:
+    """Is the top of the head bare in the photo? Read just below its outline, over the middle of the face."""
+    face = parts == hidden.SKIN_PARTS[-1]
+    if not face.any():
+        return False
+    ys, xs = np.nonzero(face)
+    x0, x1 = np.percentile(xs, [30, 70]).astype(int)
+    solid = alpha[:, x0:x1 + 1] > 0.5
+    first = solid.argmax(0) + round(0.04 * np.ptp(ys))
+    column = np.nonzero(solid.any(0) & (first < len(parts)))[0]
+    return len(column) > 0 and np.mean(parts[first[column], x0 + column] == HAIR) < 0.25
+
+
 def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known: np.ndarray, rgba: np.ndarray,
                    proj, parts: np.ndarray, solid: np.ndarray, hair_above_y: float | None,
                    back_of_head: tuple | None, pose: dict | None = None, limbs=None, own_hands: bool = False,
@@ -448,6 +461,8 @@ def hidden_colours(weld: trimesh.Trimesh, vn: np.ndarray, vc: np.ndarray, known:
         target &= ~just
         if hat:                                       # its brim passes behind the ears
             seeds[far & (V[:, 1] > (nape_y if back_of_head is not None else hair_above_y))] = -1
+        if hair_seen.any() and not hat and bald(parts, rgba[..., 3]):      # hair at the sides only
+            seeds[target & (V[:, 1] > np.percentile(V[hair_seen, 1], 90))] = 1
         seeds[target & (seeds != 1)] = 0
         if own_hands and hair_seen.sum() > 50:        # or it runs on down a back that no seed says is cloth
             ends = float(np.percentile(V[hair_seen, 1], 1)) - HAIR_ENDS

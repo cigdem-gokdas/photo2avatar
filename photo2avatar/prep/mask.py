@@ -97,6 +97,8 @@ def hat_as_hair(labels: np.ndarray, person: np.ndarray, face_box) -> tuple[np.nd
     lab, _ = ndimage.label(labels == ACCESSORIES)
     crown = lab[max(int(y0 - 0.5 * (y1 - y0)), 0):max(int(y0 + 0.15 * (y1 - y0)), 1), max(x0, 0):max(x1, 1)]
     on = lab == np.bincount(crown[crown > 0]).argmax()
+    y, x = np.indices(labels.shape, sparse=True)
+    on &= ~((y > y0 + 0.25 * (y1 - y0)) & (x > x0) & (x < x1))           # glasses that touch the brim are none of it
     on |= box & person & (labels == 0)                                   # the brim's shaded underside
     return np.where(on, HAIR, labels).astype(labels.dtype), True
 

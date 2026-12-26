@@ -14,6 +14,7 @@ CHIN = (202, 204, 194, 201, 200, 421, 418, 424, 422, 430, 394, 379, 378, 400, 37
 LIPS = (61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146)
 NOSE_TIP = 2                 # its underside: a moustache starts below
 PALER = 8.0                  # Lab: a chin this much less red and yellow than the cheeks has a beard (bare: up to 5) ...
+STUBBLY = 1.3                # ... and is this many times rougher: the cheeks may just be rosy
 DARKER, ROUGHER = 5.0, 2.0   # ... or one darker and this many times rougher (black and white photos)
 
 
@@ -39,7 +40,8 @@ def beard_mask(rgba: np.ndarray, parts: np.ndarray, landmarks: np.ndarray) -> np
     bare, hairy = np.median(lab[cheek], 0), np.median(lab[chin], 0)
     d = hairy - bare
     pale = np.hypot(min(d[1], 0), min(d[2], 0)) > PALER
-    if not pale and not (d[0] < -DARKER and np.median(rough[chin]) > ROUGHER * np.median(rough[cheek])):
+    coarser = np.median(rough[chin]) / np.median(rough[cheek])
+    if not (pale and coarser > STUBBLY) and not (d[0] < -DARKER and coarser > ROUGHER):
         return None
     # whatever is nearer to the chin's colour than to the cheeks', from the nose down, without the lips
     n = ndimage.gaussian_filter(face.astype(np.float32), 2 * s) + 1e-4

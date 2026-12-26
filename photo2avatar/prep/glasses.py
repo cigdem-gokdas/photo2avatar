@@ -209,7 +209,7 @@ def _frame(g: Glasses, mid, off: np.ndarray, hair: np.ndarray, worn: np.ndarray,
 
 
 def take_off(rgb: np.ndarray, mask: np.ndarray, dirty: np.ndarray | None = None) -> np.ndarray:
-    """The photo without the frame: what surrounds it runs on under it, smoothly, with the skin's own grain."""
+    """The photo without the frame: what surrounds it runs on under it, smoothly."""
     import scipy.sparse as sp
     from scipy.sparse.linalg import spsolve
 
