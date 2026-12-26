@@ -1,6 +1,8 @@
 <picture>
-  <source media="(max-width: 600px)" srcset="art/hero-mobile.svg">
-  <img src="art/hero.svg" width="860" alt="photo2avatar. One photo in, a 3D avatar that talks, blinks and moves out. Runs on your own computer. A face made of dots leans out of its photo and speaks.">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="art/hero-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="art/hero-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="art/hero-dark.svg">
+    <img src="art/hero-light.svg" width="860" alt="photo2avatar. One photo in, a 3D avatar that talks, blinks and moves out. Runs on your own computer. A face made of dots leans out of its photo and speaks.">
 </picture>
 
 # photo2avatar
@@ -11,10 +13,7 @@ Open image-to-3D models turn a photo into a good-looking statue: no bones, no ex
 
 ![Three synthetic avatars blinking and talking](examples/talking.gif)
 
-<picture>
-  <source media="(max-width: 600px)" srcset="art/steps-mobile.svg">
-  <img src="art/steps.svg" width="860" alt="Four steps for the same person: the photo, the person cut out, the grey 3D statue, and the finished avatar with its mouth open">
-</picture>
+<img src="examples/pipeline.jpg" width="860" alt="Four steps for the same person: the photo, the person cut out, the grey 3D statue, and the finished avatar with its mouth open">
 
 | You get | |
 |---|---|
@@ -23,7 +22,9 @@ Open image-to-3D models turn a photo into a good-looking statue: no bones, no ex
 | **Real parts** | hair, glasses, eyes, teeth and tongue are objects of their own |
 | **A file for anywhere** | three.js, Blender, game engines, or the small web player that comes with it |
 
-<img src="art/body.svg" width="424" alt="Two full-body photos and their avatars standing, waving, shrugging and greeting"> <img src="art/viewer.svg" width="424" alt="The viewer page: photo, statue and the waving avatar side by side, with a text box, language, mood and motion">
+<img src="examples/full_body_wide.jpg" width="860" alt="Two full-body photos and their avatars standing, waving, shrugging and greeting">
+
+<img src="examples/viewer.jpg" width="860" alt="The viewer page: photo, statue and the waving avatar side by side, with a text box, language, mood and motion">
 
 *Everyone on this page is synthetic. No real person's photo is in this repository.*
 
@@ -55,14 +56,13 @@ The first build downloads a few GB of model weights. In Claude Code:
 
 ## Does it look like the person?
 
-<picture>
-  <source media="(max-width: 600px)" srcset="art/likeness-photos-mobile.svg">
-  <img src="art/likeness-photos.svg" width="860" alt="Three photos, each next to its avatar">
-</picture>
+<img src="examples/before_after.jpg" width="860" alt="Three photos, each next to its avatar">
 
 <picture>
-  <source media="(max-width: 600px)" srcset="art/likeness-mobile.svg">
-  <img src="art/likeness.svg" width="860" alt="Difference between photo and avatar: Ayla 1.1 %, Deniz 1.8 %, Kerem 3.2 %. Two different people: 5.9 %. A build warns from 5 %.">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="art/likeness-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="art/likeness-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="art/likeness-dark.svg">
+    <img src="art/likeness-light.svg" width="860" alt="Difference between photo and avatar: Ayla 1.1 %, Deniz 1.8 %, Kerem 3.2 %. Two different people: 5.9 %. A build warns from 5 %.">
 </picture>
 
 Every build measures this and warns you when the face is too far off.
@@ -76,8 +76,10 @@ Every build measures this and warns you when the face is too far off.
 ## How it works
 
 <picture>
-  <source media="(max-width: 600px)" srcset="art/flow-mobile.svg">
-  <img src="art/flow.svg" width="860" alt="From the photo to the file: photo, cut-out with BiRefNet, statue with TripoSG, texture and face shapes in Blender, skeleton with motions, avatar.glb of about 2 MB">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="art/flow-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="art/flow-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="art/flow-dark.svg">
+    <img src="art/flow-light.svg" width="860" alt="From the photo to the file: photo, cut-out with BiRefNet, statue with TripoSG, texture and face shapes in Blender, skeleton with motions, avatar.glb of about 2 MB">
 </picture>
 
 [Every step from the photo to the rig](docs/how-it-works.md)

@@ -1,6 +1,8 @@
 <picture>
-  <source media="(max-width: 600px)" srcset="art/tr/hero-mobile.svg">
-  <img src="art/tr/hero.svg" width="860" alt="photo2avatar. Bir fotoğraf ver, konuşan, göz kırpan ve hareket eden 3B avatarını al. Kendi bilgisayarında çalışır. Noktalardan oluşan bir yüz fotoğrafından dışarı eğilip konuşuyor.">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="art/tr/hero-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="art/tr/hero-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="art/tr/hero-dark.svg">
+    <img src="art/tr/hero-light.svg" width="860" alt="photo2avatar. Bir fotoğraf ver, konuşan, göz kırpan ve hareket eden 3B avatarını al. Kendi bilgisayarında çalışır. Noktalardan oluşan bir yüz fotoğrafından dışarı eğilip konuşuyor.">
 </picture>
 
 # photo2avatar
@@ -11,10 +13,7 @@ Açık görüntüden-3B modelleri fotoğraftan güzel bir heykel çıkarır: kem
 
 ![Göz kırpan ve konuşan üç sentetik avatar](examples/talking.gif)
 
-<picture>
-  <source media="(max-width: 600px)" srcset="art/tr/steps-mobile.svg">
-  <img src="art/tr/steps.svg" width="860" alt="Aynı kişi için dört adım: fotoğraf, arka plandan kesilmiş kişi, gri 3B heykel ve ağzı açık avatar">
-</picture>
+<img src="examples/pipeline.jpg" width="860" alt="Aynı kişi için dört adım: fotoğraf, arka plandan kesilmiş kişi, gri 3B heykel ve ağzı açık avatar">
 
 | Ne alıyorsun? | |
 |---|---|
@@ -23,7 +22,9 @@ Açık görüntüden-3B modelleri fotoğraftan güzel bir heykel çıkarır: kem
 | **Gerçek parçalar** | saç, gözlük, göz, diş ve dil ayrı birer nesne |
 | **Her yerde açılan dosya** | three.js, Blender, oyun motorları ya da içindeki küçük web oynatıcısı |
 
-<img src="art/tr/body.svg" width="424" alt="İki tam boy fotoğraf ve ayakta duran, el sallayan, omuz silken, selam veren avatarları"> <img src="art/tr/viewer.svg" width="424" alt="İzleme sayfası: fotoğraf, heykel ve el sallayan avatar yan yana; metin kutusu, dil, ruh hâli ve hareket seçimi">
+<img src="examples/full_body_wide.jpg" width="860" alt="İki tam boy fotoğraf ve ayakta duran, el sallayan, omuz silken, selam veren avatarları">
+
+<img src="examples/viewer.jpg" width="860" alt="İzleme sayfası: fotoğraf, heykel ve el sallayan avatar yan yana; metin kutusu, dil, ruh hâli ve hareket seçimi">
 
 *Bu sayfadaki herkes sentetiktir. Repoda gerçek bir kişinin fotoğrafı yoktur.*
 
@@ -55,14 +56,13 @@ uv run photo2avatar view out/ben     # bir cümle yaz, konuşmasını izle
 
 ## Kişiye benziyor mu?
 
-<picture>
-  <source media="(max-width: 600px)" srcset="art/tr/likeness-photos-mobile.svg">
-  <img src="art/tr/likeness-photos.svg" width="860" alt="Üç fotoğraf, her birinin yanında avatarı">
-</picture>
+<img src="examples/before_after.jpg" width="860" alt="Üç fotoğraf, her birinin yanında avatarı">
 
 <picture>
-  <source media="(max-width: 600px)" srcset="art/tr/likeness-mobile.svg">
-  <img src="art/tr/likeness.svg" width="860" alt="Fotoğraf ile avatar arasındaki fark: Ayla %1,1, Deniz %1,8, Kerem %3,2. İki farklı kişi: %5,9. Uyarı sınırı %5.">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="art/tr/likeness-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="art/tr/likeness-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="art/tr/likeness-dark.svg">
+    <img src="art/tr/likeness-light.svg" width="860" alt="Fotoğraf ile avatar arasındaki fark: Ayla %1,1, Deniz %1,8, Kerem %3,2. İki farklı kişi: %5,9. Uyarı sınırı %5.">
 </picture>
 
 Her üretim bunu ölçer ve yüz fotoğraftan fazla uzaksa seni uyarır.
@@ -76,8 +76,10 @@ Her üretim bunu ölçer ve yüz fotoğraftan fazla uzaksa seni uyarır.
 ## Nasıl çalışır?
 
 <picture>
-  <source media="(max-width: 600px)" srcset="art/tr/flow-mobile.svg">
-  <img src="art/tr/flow.svg" width="860" alt="Fotoğraftan dosyaya: fotoğraf, BiRefNet ile kesim, TripoSG ile heykel, Blender&#x27;da doku ve yüz şekilleri, hareketli iskelet, yaklaşık 2 MB&#x27;lık avatar.glb">
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="art/tr/flow-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="art/tr/flow-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="art/tr/flow-dark.svg">
+    <img src="art/tr/flow-light.svg" width="860" alt="Fotoğraftan dosyaya: fotoğraf, BiRefNet ile kesim, TripoSG ile heykel, Blender&#x27;da doku ve yüz şekilleri, hareketli iskelet, yaklaşık 2 MB&#x27;lık avatar.glb">
 </picture>
 
 [Fotoğraftan iskelete bütün adımlar (İngilizce)](docs/how-it-works.md)
