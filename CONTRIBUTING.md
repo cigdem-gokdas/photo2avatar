@@ -2,6 +2,13 @@
 
 Thanks for helping. Small, focused changes are easiest to review.
 
+## Where help is wanted
+
+- [Let long hair and skirts move on their own](https://github.com/cigdem-gokdas/photo2avatar/issues/1)
+- [Tell us how the Colab notebook went](https://github.com/cigdem-gokdas/photo2avatar/issues/2) · a good first one
+
+The current list: [help wanted](https://github.com/cigdem-gokdas/photo2avatar/issues?q=is%3Aopen+label%3A%22help+wanted%22). Something else is welcome too; for a big change open an issue first.
+
 ## Setup
 
 ```bash

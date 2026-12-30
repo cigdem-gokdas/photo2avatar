@@ -107,6 +107,8 @@ Every build measures this and warns you when the face is too far off.
 
 [Guide](docs/guide.md) for photos and options, [Player](docs/player.md) for your own web page, [Contributing](CONTRIBUTING.md) for setup and tests, [Changelog](CHANGELOG.md).
 
+**Want to help?** [CONTRIBUTING.md](CONTRIBUTING.md) lists what nobody has tried yet, and what is missing.
+
 ## License
 
 photo2avatar is [MIT](LICENSE). The models are downloaded on first use and keep their own licenses:
