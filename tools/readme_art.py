@@ -3,7 +3,9 @@
 import os
 from pathlib import Path
 os.chdir(Path(__file__).resolve().parent.parent)
-from readme_style import *
+import sys; from pathlib import Path
+sys.path.insert(0, str(Path.home() / ".readmath"))      # the drawing style stays on the author's computer, see github.com/cigdem-gokdas/readmath
+from readme_style_old import *
 from readmath.maths import Scene, bezier, box, circle, ellipse, polygon, segment
 
 
